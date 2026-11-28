@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8](https://github.com/bwilczynski/tablica/compare/v0.1.7...v0.1.8) (2026-11-28)
+
+
+### Added
+
+* toggle device diagnostics with the TRMNL button ([58529a0](https://github.com/bwilczynski/tablica/commit/58529a0b82d001d79371e9732063cb303a2f9f87))
+
 ## [0.1.7](https://github.com/bwilczynski/tablica/compare/v0.1.6...v0.1.7) (2026-11-28)
 
 
