@@ -79,6 +79,13 @@ automatic return.
 This uses the kit’s guest-mode button assignment. To disable it, remove the
 setting, restart Tablica and single-click KEY3 again.
 
+The firmware reports the press in a `special_function` header. If Tablica runs
+behind a reverse proxy, the proxy must pass headers with underscores. nginx
+drops them by default, so set `underscores_in_headers on;` in its `http` block.
+If it doesn't, a double-click leaves the screen white: the device clears the
+dashboard and Tablica, never seeing the press, sends a reply the device does
+not draw. A working press fetches an `/images/diag1-….png` image.
+
 ### Metrics
 
 Set `metrics_listen` in `config.toml` (for example `"0.0.0.0:9101"`) to expose Prometheus
