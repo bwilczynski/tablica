@@ -28,12 +28,25 @@ pub struct CacheStatus {
     pub failing: bool,
 }
 
-/// Last good data of one source, mirrored to a JSON file.
+/// Last good data of one source, mirrored to a JSON file when it has a path.
 ///
 /// Errors are kept in memory only.
 pub struct SourceCache<T> {
-    path: PathBuf,
+    path: Option<PathBuf>,
     inner: RwLock<Inner<T>>,
+}
+
+impl<T> SourceCache<T> {
+    /// A cache that lives only in memory and never touches the filesystem.
+    pub fn memory() -> Self {
+        Self {
+            path: None,
+            inner: RwLock::new(Inner {
+                stamped: None,
+                error: None,
+            }),
+        }
+    }
 }
 
 impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
@@ -54,7 +67,7 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
             }
         };
         Self {
-            path,
+            path: Some(path),
             inner: RwLock::new(Inner {
                 stamped,
                 error: None,
@@ -105,14 +118,17 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
     }
 
     fn write_file(&self, stamped: &Stamped<T>) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let bytes = serde_json::to_vec(stamped).map_err(io::Error::other)?;
-        let mut tmp = self.path.clone().into_os_string();
+        let mut tmp = path.clone().into_os_string();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
-        if let Some(dir) = self.path.parent() {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &self.path));
+        let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -182,6 +198,35 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("c.json")]);
+    }
+
+    #[test]
+    fn memory_cache_keeps_data_and_writes_nothing() {
+        let c: SourceCache<u32> = SourceCache::memory();
+        assert!(c.path.is_none());
+        assert!(c.get().is_none());
+        assert_eq!(
+            c.status(),
+            CacheStatus {
+                fetched_at: None,
+                failing: false
+            }
+        );
+        c.put(7, t(9)).unwrap();
+        assert_eq!(c.get().unwrap().data, 7);
+        assert_eq!(
+            c.status(),
+            CacheStatus {
+                fetched_at: Some(t(9)),
+                failing: false
+            }
+        );
+        c.record_error("x".into(), t(10));
+        assert_eq!(c.last_error(), Some((t(10), "x".to_string())));
+        assert!(c.status().failing);
+        c.put(8, t(11)).unwrap();
+        assert!(c.last_error().is_none());
+        assert_eq!(c.get().unwrap().data, 8);
     }
 
     #[test]
