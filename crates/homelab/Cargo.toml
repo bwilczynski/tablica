@@ -28,6 +28,8 @@ tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
 tracing.workspace = true
+unifictl = { git = "https://github.com/bwilczynski/unifictl", tag = "v0.4.4" }
+jiff = "0.2"
 
 [dev-dependencies]
 png.workspace = true

@@ -6,6 +6,7 @@ pub mod tasks_view;
 pub mod test_support;
 mod text;
 pub mod twydo;
+pub mod unifi;
 
 pub use twydo::client::pair as twydo_pair;
 
