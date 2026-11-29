@@ -41,3 +41,27 @@ librus_password_secret = "librus_kid2_password"
 [family.weather]
 latitude = 52.0
 longitude = 21.0
+
+# The homelab dashboard. Every section is optional; leave one out and its part of the
+# screen is not drawn. Uncomment what you use and create the secret files.
+#
+# [homelab.twydo]
+# url = "http://twydo:8787"        # gateway, reached over a shared Docker network
+# key_secret = "twydo_display_key" # from `tablica twydo-pair`, see the README
+#
+# [homelab.unifi]
+# host = "192.168.1.1"
+# api_key_secret = "unifi_api_key" # or username_secret + password_secret
+# site = "default"
+# insecure_tls = true
+#
+# [homelab.synology]
+# host = "nas.local:5001"
+# username_secret = "dsm_user"
+# password_secret = "dsm_password"
+# insecure_tls = true
+# auth_version = 6
+#
+# [homelab.weather]
+# latitude = 52.0
+# longitude = 21.0

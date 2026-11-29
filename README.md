@@ -110,10 +110,61 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 - **Dashboard:** `contrib/grafana/tablica.json` is a Grafana dashboard for it (datasource
   named `Prometheus`, queries scoped to `job="tablica"`).
 
-### Planned
+### Homelab dashboard
 
-- **Homelab dashboard:** a device can already be pointed at it, but it shows a
-  placeholder for now.
+<p align="center">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: tasks on the left, large weather, a forecast and one row per homelab area on the right">
+</p>
+
+<p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
+
+- **Tasks:** overdue, today, tomorrow and the day after, from a [Twydo](#twydo-pairing)
+  gateway. Tasks completed today stay on the list, struck through.
+- **Weather:** large while all is well, with a three-day forecast (Open-Meteo).
+- **Homelab health:** one row per area (internet, network, NAS containers, disk), from
+  UniFi and a Synology NAS. When something breaks, the weather shrinks to a line and
+  problem cards take its place.
+- **Quiet by design:** a source that cannot be reached keeps its last good data with a
+  "stan na …" note, or shows a grey "brak danych" card on a cold start.
+
+<p align="center">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: weather shrunk to one line, problem cards for a down internet link, the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
+</p>
+
+<p align="center"><em>The same dashboard with problems (sample data).</em></p>
+
+What counts as a problem:
+
+- An area the UniFi or Synology libraries rate warn or error gets a card (at most 3,
+  worst first, then `+N`). Tablica adds no thresholds of its own.
+- UniFi alarms and firmware updates are only counted, never a card.
+- A WAN that has been down since the gateway booted (`idle`) never gets a card.
+- Backups follow Synology's verdict, so a warning, suspended or failed job gets a card.
+- A source with no data at all gets a grey "brak danych" card, as the homelab itself may
+  be fine.
+
+Configure it with the `[homelab.*]` sections in `config.sample.toml`. Any section can
+be left out and its part of the screen is not drawn; with no `[homelab]` at all, the
+dashboard shows a placeholder. Its caches are in memory, so a restart starts with an
+empty screen until the first polls land.
+
+<a id="twydo-pairing"></a>
+**Twydo pairing.** The tasks need a display key from the Twydo gateway, once:
+
+1. In the Twydo Compose directory, print a pairing code:
+   `sudo docker compose exec twydo tdo gateway pair tablica --role display`
+2. In the tablica Compose directory, redeem it inside the tablica container:
+   `sudo docker compose exec tablica tablica twydo-pair --url http://twydo:8787 --code <code>`
+3. Save the printed key as the secret file named by `key_secret` (`twydo_display_key`)
+   and restart tablica. Tablica never writes the key itself.
+
+Tablica must be able to reach the gateway, for example through a Docker network shared by
+both stacks (the `twydo` hostname resolves only there).
+
+**Synology account.** Use a dedicated DSM user. Storage, Hyper Backup and Container
+Manager status normally need administrator membership, and 2FA is not supported, so it
+will likely be an admin without 2FA. Check it first with
+[`synoctl status`](https://github.com/bwilczynski/synoctl) using that account.
 
 ## Running
 
@@ -149,7 +200,7 @@ The repository is a Cargo workspace:
 - `crates/core` (`tablica-core`): device API, rendering, polling, cache, config and
   server. It knows nothing about any particular dashboard.
 - `crates/family` (`tablica-family`): the family dashboard.
-- `crates/homelab` (`tablica-homelab`): the homelab placeholder.
+- `crates/homelab` (`tablica-homelab`): the homelab dashboard.
 - `crates/tablica`: the binary, which lists the dashboards in `entries()` in `main.rs`.
 
 ```sh
