@@ -16,6 +16,7 @@ pub mod view;
 
 pub use dashboard::{HomelabCaches, HomelabDashboard};
 pub use twydo::client::pair as twydo_pair;
+pub use twydo::client::pair_url as twydo_pair_url;
 
 use std::sync::Arc;
 
