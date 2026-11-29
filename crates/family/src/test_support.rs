@@ -120,6 +120,7 @@ pub fn weather() -> Weather {
     Weather {
         current_temp_c: 4.4,
         current: Condition::Cloudy,
+        current_at: None,
         today: Daily {
             date: date(2026, 11, 25),
             max_c: 6.0,

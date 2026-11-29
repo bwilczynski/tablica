@@ -16,12 +16,16 @@ use tablica_core::history::History;
 use tablica_core::render::{Renderer, TemplateSource};
 use tablica_family::test_support::{sample_view_morning, seeded_family, time, warsaw};
 use tablica_homelab::HomelabDashboard;
+use tablica_homelab::test_support::{SampleState, sample_now, seeded_homelab};
 use tower::ServiceExt;
 
-/// Family (caches seeded with the sample at 07:00 Warsaw) and homelab, as served.
+/// Family (caches seeded with the sample at 07:00 Warsaw) and homelab (the calm
+/// sample), as served.
 fn active(data_dir: &Path) -> Active {
-    let homelab: Arc<dyn Dashboard> = Arc::new(HomelabDashboard);
-    Active::from([("family", seeded_family(data_dir)), ("homelab", homelab)])
+    Active::from([
+        ("family", seeded_family(data_dir)),
+        ("homelab", seeded_homelab(SampleState::Calm)),
+    ])
 }
 
 fn renderer(src: TemplateSource) -> Renderer {
@@ -36,8 +40,17 @@ fn family_view() -> View {
     }
 }
 
+/// The calm sample, which draws the weather icons.
 fn homelab_view() -> View {
-    HomelabDashboard.view(warsaw(2026, 11, 25, 7, 0)).unwrap()
+    let calm = SampleState::Calm;
+    seeded_homelab(calm).view(sample_now(calm)).unwrap()
+}
+
+/// The placeholder, whose `font-size: 48px` rule the reload test edits.
+fn homelab_placeholder_view() -> View {
+    let placeholder: Arc<dyn Dashboard> =
+        Arc::new(HomelabDashboard::placeholder(chrono_tz::Europe::Warsaw));
+    placeholder.view(warsaw(2026, 11, 25, 7, 0)).unwrap()
 }
 
 fn crate_dir(name: &str) -> std::path::PathBuf {
@@ -83,12 +96,16 @@ fn dir_templates_reload_after_edit() {
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&crate_dir("homelab/templates"), tmp.path());
     let r = renderer(TemplateSource::Dir(tmp.path().to_path_buf()));
-    let before = r.render("homelab", &homelab_view(), BitDepth::Two).unwrap();
+    let before = r
+        .render("homelab", &homelab_placeholder_view(), BitDepth::Two)
+        .unwrap();
     let edited = std::fs::read_to_string(tmp.path().join("homelab.html"))
         .unwrap()
         .replace("font-size: 48px", "font-size: 24px");
     std::fs::write(tmp.path().join("homelab.html"), edited).unwrap();
-    let after = r.render("homelab", &homelab_view(), BitDepth::Two).unwrap();
+    let after = r
+        .render("homelab", &homelab_placeholder_view(), BitDepth::Two)
+        .unwrap();
     assert_ne!(before, after);
 }
 

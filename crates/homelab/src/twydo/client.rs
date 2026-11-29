@@ -297,6 +297,15 @@ pub(crate) mod fake_gateway {
             ("done", view(revision, today, json!([]))),
         ]))
     }
+
+    /// Views that disagree on the revision (`next_3_days` at 7, the rest at 8).
+    pub(crate) fn incoherent() -> Conn {
+        let Conn::Views(mut views) = coherent(8) else {
+            unreachable!()
+        };
+        views.insert("next_3_days", view(7, "2026-11-29", json!([])));
+        Conn::Views(views)
+    }
 }
 
 #[cfg(test)]
@@ -334,24 +343,16 @@ mod tests {
     }
 
     /// Mismatched revisions: next_3_days is at 7, the rest at 8.
-    fn incoherent() -> Conn {
-        let Conn::Views(mut views) = fake::coherent(8) else {
-            unreachable!()
-        };
-        views.insert("next_3_days", fake::view(7, "2026-11-29", json!([])));
-        Conn::Views(views)
-    }
-
     #[tokio::test]
     async fn retries_once_on_incoherent_then_succeeds() {
-        let (url, rec) = fake::start(Script(vec![incoherent(), fake::coherent(8)])).await;
+        let (url, rec) = fake::start(Script(vec![fake::incoherent(), fake::coherent(8)])).await;
         assert!(fetch_snapshot(&url, "k", LONG).await.is_ok());
         assert_eq!(rec.lock().unwrap().headers.len(), 2);
     }
 
     #[tokio::test]
     async fn incoherent_twice_is_an_error() {
-        let (url, rec) = fake::start(Script(vec![incoherent()])).await;
+        let (url, rec) = fake::start(Script(vec![fake::incoherent()])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
         assert_eq!(err, TwydoError::Incoherent);
         assert_eq!(rec.lock().unwrap().headers.len(), 2);

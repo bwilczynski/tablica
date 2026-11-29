@@ -74,40 +74,14 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{SynologyConfig, TwydoConfig, UnifiAuth, UnifiConfig};
-    use crate::test_support::{calm_synology, calm_unifi, sample_twydo, sample_weather};
+    use crate::test_support::{
+        calm_synology, calm_unifi, sample_config, sample_twydo, sample_weather,
+    };
     use chrono::TimeZone;
     use chrono_tz::Europe::Warsaw;
-    use tablica_weather::WeatherConfig;
 
     fn now() -> DateTime<Tz> {
         Warsaw.with_ymd_and_hms(2026, 11, 29, 14, 30, 0).unwrap()
-    }
-
-    fn full_config() -> HomelabConfig {
-        HomelabConfig {
-            twydo: Some(TwydoConfig {
-                url: "ws://twydo".into(),
-                key: "k".into(),
-            }),
-            unifi: Some(UnifiConfig {
-                host: "unifi".into(),
-                auth: UnifiAuth::ApiKey("k".into()),
-                site: "default".into(),
-                insecure_tls: false,
-            }),
-            synology: Some(SynologyConfig {
-                host: "nas".into(),
-                username: "u".into(),
-                password: "p".into(),
-                insecure_tls: false,
-                auth_version: 6,
-            }),
-            weather: Some(WeatherConfig {
-                latitude: 52.2,
-                longitude: 21.0,
-            }),
-        }
     }
 
     fn empty_config() -> HomelabConfig {
@@ -169,7 +143,7 @@ mod tests {
     #[test]
     fn fully_configured_has_both_columns() {
         let c = Caches::new();
-        let v = build(now(), Some(&full_config()), c.inputs());
+        let v = build(now(), Some(&sample_config()), c.inputs());
         assert_eq!(v.placeholder, None);
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now())));
         let right = v.right.unwrap();
@@ -187,7 +161,7 @@ mod tests {
         assert_eq!(v.right, None);
 
         let cfg = HomelabConfig {
-            synology: full_config().synology,
+            synology: sample_config().synology,
             ..empty_config()
         };
         let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
@@ -200,7 +174,7 @@ mod tests {
     fn twydo_only_without_attention_has_no_right_column() {
         let c = Caches::new();
         let cfg = HomelabConfig {
-            twydo: full_config().twydo,
+            twydo: sample_config().twydo,
             ..empty_config()
         };
         let v = build(now(), Some(&cfg), c.inputs());
@@ -213,7 +187,7 @@ mod tests {
         let mut c = Caches::new();
         c.twydo.data.sync_attention = Some("Sync stalled".into());
         let cfg = HomelabConfig {
-            twydo: full_config().twydo,
+            twydo: sample_config().twydo,
             ..empty_config()
         };
         let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
@@ -226,7 +200,7 @@ mod tests {
         let c = Caches::new();
         let mut inputs = c.inputs();
         inputs.twydo = None;
-        let v = build(now(), Some(&full_config()), inputs);
+        let v = build(now(), Some(&sample_config()), inputs);
         assert_eq!(
             v.tasks.unwrap().note.as_deref(),
             Some("Zadania: brak danych")
@@ -236,10 +210,12 @@ mod tests {
     #[test]
     fn serializes_for_the_template() {
         let c = Caches::new();
-        let v = build(now(), Some(&full_config()), c.inputs());
+        let v = build(now(), Some(&sample_config()), c.inputs());
         let j = serde_json::to_value(&v).unwrap();
         assert_eq!(j["right"]["rows"][0]["value"], "13 ms");
         assert_eq!(j["right"]["weather"]["icon"], "cloudy");
+        assert_eq!(j["right"]["label"], "Homelab");
+        assert_eq!(j["tasks"]["overdue"]["count"], "1");
         assert_eq!(j["tasks"]["date"], "Niedziela, 29 listopada");
     }
 }

@@ -1,11 +1,17 @@
 //! Sample data for tests (the mockup's tasks, health and weather).
 
-use chrono::{DateTime, Utc};
+use std::sync::Arc;
+
+use chrono::{DateTime, TimeZone, Utc};
+use chrono_tz::Europe::Warsaw;
 use chrono_tz::Tz;
 use tablica_core::cache::Stamped;
+use tablica_core::dashboard::Dashboard;
 
-use tablica_weather::{Condition, Daily, HourlyPrecip, PrecipKind, Weather};
+use tablica_weather::{Condition, Daily, HourlyPrecip, PrecipKind, Weather, WeatherConfig};
 
+use crate::config::{HomelabConfig, SynologyConfig, TwydoConfig, UnifiAuth, UnifiConfig};
+use crate::dashboard::{HomelabCaches, HomelabDashboard};
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::twydo::{TaskKind, TaskRow, TwydoSnapshot};
 use crate::unifi::{DevicesState, Level, UnifiSnapshot, WanState, WifiState, WiredState};
@@ -158,6 +164,7 @@ pub fn sample_weather(now: DateTime<Tz>) -> Stamped<Weather> {
         data: Weather {
             current_temp_c: 4.2,
             current: Condition::Cloudy,
+            current_at: Some(now.naive_local()),
             today: day(0, 6.0, 1.0, Condition::Cloudy),
             tomorrow: day(1, 5.0, 2.0, Condition::Rain),
             later: vec![
@@ -168,4 +175,166 @@ pub fn sample_weather(now: DateTime<Tz>) -> Stamped<Weather> {
         },
         fetched_at: now.with_timezone(&Utc),
     }
+}
+
+/// A local time in Warsaw.
+pub fn warsaw(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Tz> {
+    Warsaw.with_ymd_and_hms(y, m, d, h, min, 0).unwrap()
+}
+
+/// Every source configured; the hosts are never contacted by the tests.
+pub fn sample_config() -> HomelabConfig {
+    HomelabConfig {
+        twydo: Some(TwydoConfig {
+            url: "ws://twydo".into(),
+            key: "k".into(),
+        }),
+        unifi: Some(UnifiConfig {
+            host: "unifi".into(),
+            auth: UnifiAuth::ApiKey("k".into()),
+            site: "default".into(),
+            insecure_tls: false,
+        }),
+        synology: Some(SynologyConfig {
+            host: "nas".into(),
+            username: "u".into(),
+            password: "p".into(),
+            insecure_tls: false,
+            auth_version: 6,
+        }),
+        weather: Some(WeatherConfig {
+            latitude: 52.2,
+            longitude: 21.0,
+        }),
+    }
+}
+
+/// The screens the render tests and previews cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleState {
+    /// The mockup's "everything works".
+    Calm,
+    /// The mockup's "something is wrong": Internet 1 down, wired network and
+    /// containers in trouble, and a day overflowing into "+N więcej".
+    Problems,
+    /// The mockup's "a source cannot be reached": the NAS fails, Twydo is stale.
+    NoData,
+    /// Sunday 23:40 tasks and weather rendered on Monday 07:00.
+    MidnightOutage,
+}
+
+/// When `state` is rendered.
+pub fn sample_now(state: SampleState) -> DateTime<Tz> {
+    match state {
+        SampleState::MidnightOutage => warsaw(2026, 11, 30, 7, 0),
+        _ => warsaw(2026, 11, 29, 14, 30),
+    }
+}
+
+fn put<T: serde::Serialize + serde::de::DeserializeOwned + Clone>(
+    cache: &tablica_core::cache::SourceCache<T>,
+    stamped: Stamped<T>,
+) {
+    cache.put(stamped.data, stamped.fetched_at).unwrap();
+}
+
+/// Caches holding `state`'s data.
+pub fn sample_caches(state: SampleState) -> HomelabCaches {
+    let now = sample_now(state);
+    let caches = HomelabCaches::default();
+    match state {
+        SampleState::Calm => {
+            put(&caches.twydo, sample_twydo(now));
+            put(&caches.unifi, calm_unifi(now));
+            put(&caches.synology, calm_synology(now));
+            put(&caches.weather, sample_weather(now));
+        }
+        SampleState::Problems => {
+            put(&caches.twydo, busy_twydo(now));
+            put(&caches.unifi, problem_unifi(now));
+            put(&caches.synology, problem_synology(now));
+            put(&caches.weather, sample_weather(now));
+        }
+        SampleState::NoData => {
+            let earlier = warsaw(2026, 11, 29, 13, 45);
+            put(&caches.twydo, sample_twydo(earlier));
+            put(&caches.unifi, calm_unifi(now));
+            put(&caches.synology, calm_synology(earlier));
+            caches
+                .synology
+                .record_error("connection refused".into(), now.with_timezone(&Utc));
+            put(&caches.weather, sample_weather(now));
+        }
+        SampleState::MidnightOutage => {
+            let sunday = warsaw(2026, 11, 29, 23, 40);
+            put(&caches.twydo, sample_twydo(sunday));
+            put(&caches.unifi, calm_unifi(now));
+            put(&caches.synology, calm_synology(now));
+            put(&caches.weather, sample_weather(sunday));
+        }
+    }
+    caches
+}
+
+/// The fully configured homelab dashboard over `state`'s caches.
+pub fn seeded_homelab(state: SampleState) -> Arc<dyn Dashboard> {
+    Arc::new(HomelabDashboard::seeded(
+        sample_config(),
+        Warsaw,
+        sample_caches(state),
+    ))
+}
+
+/// Seven open tasks today, so the day overflows into "+N więcej".
+fn busy_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
+    use TaskKind::Task;
+    let mut s = sample_twydo(now);
+    s.data.overdue.clear();
+    s.data.completed_today.clear();
+    s.data.days[0] = [
+        ("Zgłoszenie do księgowej", Some("Today 18:00")),
+        ("Zaplanować płatności", Some("Today")),
+        ("Podlać kwiaty", None),
+        ("Oddać książki", None),
+        ("Zadzwonić do serwisu", None),
+        ("Przelew za prąd", None),
+        ("Kupić baterie", None),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (title, due))| task(&format!("d{i}"), title, Task, *due, false))
+    .collect();
+    s
+}
+
+/// Internet 1 down since 14:20 with Internet 2 carrying the traffic, and the
+/// wired network in trouble.
+fn problem_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
+    let mut s = calm_unifi(now);
+    let [primary, spare] = &mut s.data.wans[..] else {
+        unreachable!()
+    };
+    primary.level = Level::Error;
+    primary.connected = false;
+    primary.latency_ms = None;
+    primary.down_since = Some(warsaw(2026, 11, 29, 14, 20).with_timezone(&Utc));
+    spare.idle = false;
+    spare.connected = true;
+    spare.latency_ms = Some(21);
+    s.data.wired.level = Level::Warn;
+    s.data.updates = Some(1);
+    s
+}
+
+/// Two containers stopped.
+fn problem_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
+    let mut s = calm_synology(now);
+    s.data.containers = Some(AreaState {
+        level: Level::Warn,
+        // synoctl groups the names of one status into one line.
+        problems: vec!["stopped: immich_server, grafana".into()],
+    });
+    s.data.containers_running = Some((19, 21));
+    s.data.stopped_containers = vec!["immich_server".into(), "grafana".into()];
+    s
 }

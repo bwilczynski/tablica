@@ -103,6 +103,8 @@ pub fn tasks_stale(at: DateTime<Tz>, today: NaiveDate) -> String {
 
 // ---- right column: health -------------------------------------------------
 
+/// The label above the calm state's status rows.
+pub const HOMELAB_LABEL: &str = "Homelab";
 pub const ROW_INTERNET: &str = "Internet";
 pub const ROW_NETWORK: &str = "Sieć";
 pub const ROW_NAS: &str = "NAS";
@@ -114,7 +116,8 @@ pub const UNKNOWN: &str = "?";
 /// A row value that is fine but has no number.
 pub const OK: &str = "✓";
 pub const UPDATES_MARK: &str = "↑";
-pub const ALARMS_MARK: &str = "⚑";
+/// U+26A0: Inter has no flag glyph (U+2691).
+pub const ALARMS_MARK: &str = "⚠";
 
 pub const UNIFI_NO_DATA: &str = "UniFi: brak danych";
 pub const NAS_NO_DATA: &str = "NAS: brak danych";
@@ -141,12 +144,6 @@ fn plural(n: usize) -> usize {
 pub fn devices_offline(n: usize) -> String {
     let word = ["urządzenie", "urządzenia", "urządzeń"][plural(n)];
     format!("{n} {word} offline")
-}
-
-/// "1 kontener stoi", "2 kontenery stoją", "5 kontenerów stoi"
-pub fn containers_stopped(n: usize) -> String {
-    let words = ["kontener stoi", "kontenery stoją", "kontenerów stoi"][plural(n)];
-    format!("{n} {words}")
 }
 
 /// "przerwa", "przerwy", "przerw"
