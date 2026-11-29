@@ -3,7 +3,10 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime};
 use chrono_tz::Tz;
+use tablica_weather::{Condition, PrecipKind};
 
+/// Shown instead of the dashboard when there is no `[homelab]` section.
+pub const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 pub const OVERDUE_HEADER: &str = "Zaległe";
 pub const TODAY_HEADER: &str = "Dziś";
 pub const TOMORROW_HEADER: &str = "Jutro";
@@ -96,4 +99,198 @@ pub fn tasks_stale(at: DateTime<Tz>, today: NaiveDate) -> String {
     } else {
         format!("Zadania: stan na {time}")
     }
+}
+
+// ---- right column: health -------------------------------------------------
+
+pub const ROW_INTERNET: &str = "Internet";
+pub const ROW_NETWORK: &str = "Sieć";
+pub const ROW_NAS: &str = "NAS";
+pub const ROW_DISK: &str = "Dysk";
+pub const ROW_UPDATES: &str = "Aktualizacje";
+pub const ROW_ALARMS: &str = "Alarmy";
+/// A row value that could not be read.
+pub const UNKNOWN: &str = "?";
+/// A row value that is fine but has no number.
+pub const OK: &str = "✓";
+pub const UPDATES_MARK: &str = "↑";
+pub const ALARMS_MARK: &str = "⚑";
+
+pub const UNIFI_NO_DATA: &str = "UniFi: brak danych";
+pub const NAS_NO_DATA: &str = "NAS: brak danych";
+pub const DEVICES_PROBLEM: &str = "Urządzenia: problem";
+pub const WIFI_PROBLEM: &str = "Wi-Fi: problemy";
+pub const WIRED_PROBLEM: &str = "Sieć przewodowa: problemy";
+pub const NAS_WARNING: &str = "NAS: ostrzeżenie";
+pub const VOLUMES_PROBLEM: &str = "Wolumin: problem";
+pub const DISKS_PROBLEM: &str = "Dyski: problem";
+pub const BACKUPS_PROBLEM: &str = "Kopia zapasowa: problem";
+pub const CONTAINERS_PROBLEM: &str = "Kontenery: problem";
+pub const TWYDO_SYNC: &str = "Twydo: synchronizacja";
+
+/// Polish plural form index: 0 for one, 1 for 2–4 (not 12–14), 2 otherwise.
+fn plural(n: usize) -> usize {
+    match (n % 10, n % 100) {
+        _ if n == 1 => 0,
+        (2..=4, r) if !(12..=14).contains(&r) => 1,
+        _ => 2,
+    }
+}
+
+/// "1 urządzenie offline", "2 urządzenia offline", "5 urządzeń offline"
+pub fn devices_offline(n: usize) -> String {
+    let word = ["urządzenie", "urządzenia", "urządzeń"][plural(n)];
+    format!("{n} {word} offline")
+}
+
+/// "1 kontener stoi", "2 kontenery stoją", "5 kontenerów stoi"
+pub fn containers_stopped(n: usize) -> String {
+    let words = ["kontener stoi", "kontenery stoją", "kontenerów stoi"][plural(n)];
+    format!("{n} {words}")
+}
+
+/// "przerwa", "przerwy", "przerw"
+pub fn przerwy(n: usize) -> &'static str {
+    ["przerwa", "przerwy", "przerw"][plural(n)]
+}
+
+/// "1 klient", "21 klientów" (a masculine-personal noun: 2–4 take the genitive too).
+pub fn clients(n: usize) -> String {
+    if n == 1 {
+        "1 klient".to_string()
+    } else {
+        format!("{n} klientów")
+    }
+}
+
+/// "Internet 1 nie działa"
+pub fn wan_down(name: &str) -> String {
+    format!("{name} nie działa")
+}
+
+/// "Internet 1: słabe łącze"
+pub fn wan_weak(name: &str) -> String {
+    format!("{name}: słabe łącze")
+}
+
+/// "od 14:20"
+pub fn since(at: &str) -> String {
+    format!("od {at}")
+}
+
+/// "działa Internet 2"
+pub fn works(name: &str) -> String {
+    format!("działa {name}")
+}
+
+/// "120 ms"
+pub fn ms(n: i64) -> String {
+    format!("{n} ms")
+}
+
+/// "97%", followed by " w 24h" when the window is a day.
+pub fn availability(pct: f64, day_window: bool) -> String {
+    if day_window {
+        format!("{pct:.0}% w 24h")
+    } else {
+        format!("{pct:.0}%")
+    }
+}
+
+/// "2 przerwy w 24h"
+pub fn outages(n: usize) -> String {
+    format!("{n} {} w 24h", przerwy(n))
+}
+
+/// "73%"
+pub fn percent(pct: f64) -> String {
+    format!("{pct:.0}%")
+}
+
+/// "+2"
+pub fn more_cards(n: usize) -> String {
+    format!("+{n}")
+}
+
+/// "14:20" on `today`, otherwise "28.11 23:40".
+pub fn stamp(at: DateTime<Tz>, today: NaiveDate) -> String {
+    let time = hhmm(at.time());
+    if at.date_naive() == today {
+        time
+    } else {
+        format!("{} {time}", dd_mm(at.date_naive()))
+    }
+}
+
+/// "stan na 13:45", dated ("stan na 28.11 23:40") when from an earlier day.
+pub fn as_of(at: DateTime<Tz>, today: NaiveDate) -> String {
+    format!("stan na {}", stamp(at, today))
+}
+
+/// Cuts `s` to `max` characters, the last being "…".
+pub fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+// ---- right column: weather ------------------------------------------------
+
+/// Rounded whole degrees with a typographic minus ("−2°"); never "−0°".
+pub fn temp(c: f32) -> String {
+    let r = c.round() as i32;
+    if r < 0 {
+        format!("−{}°", -r)
+    } else {
+        format!("{r}°")
+    }
+}
+
+/// "↑6° ↓1°"
+pub fn high_low(max: f32, min: f32) -> String {
+    format!("↑{} ↓{}", temp(max), temp(min))
+}
+
+/// "5° / 2°"
+pub fn forecast_high_low(max: f32, min: f32) -> String {
+    format!("{} / {}", temp(max), temp(min))
+}
+
+/// "Pochmurno"
+pub fn condition(c: Condition) -> &'static str {
+    match c {
+        Condition::Clear => "Bezchmurnie",
+        Condition::PartlyCloudy => "Częściowe zachmurzenie",
+        Condition::Cloudy => "Pochmurno",
+        Condition::Fog => "Mgła",
+        Condition::Rain => "Deszcz",
+        Condition::Snow => "Śnieg",
+        Condition::Storm => "Burza",
+    }
+}
+
+/// One word for a forecast box: "deszcz".
+pub fn forecast_word(c: Condition) -> &'static str {
+    match c {
+        Condition::Clear => "słońce",
+        Condition::PartlyCloudy => "przejaśn.",
+        Condition::Cloudy => "chmury",
+        Condition::Fog => "mgła",
+        Condition::Rain => "deszcz",
+        Condition::Snow => "śnieg",
+        Condition::Storm => "burza",
+    }
+}
+
+/// "deszcz od 15:00"
+pub fn precip(kind: PrecipKind, at: NaiveTime) -> String {
+    let word = match kind {
+        PrecipKind::Rain => "deszcz",
+        PrecipKind::Snow => "śnieg",
+    };
+    format!("{word} od {}", hhmm(at))
 }

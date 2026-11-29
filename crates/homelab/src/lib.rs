@@ -1,6 +1,7 @@
 //! Homelab dashboard (placeholder until the dashboard exists).
 
 pub mod config;
+pub mod health_view;
 pub mod synology;
 pub mod tasks_view;
 #[cfg(any(test, feature = "test-support"))]
@@ -8,6 +9,7 @@ pub mod test_support;
 mod text;
 pub mod twydo;
 pub mod unifi;
+pub mod view;
 
 pub use twydo::client::pair as twydo_pair;
 
@@ -25,9 +27,6 @@ use tokio_util::sync::CancellationToken;
 use tablica_core::dashboard::{
     Dashboard, DashboardEntry, ParseResult, ParsedDashboard, PrepareContext, View,
 };
-
-/// What the placeholder template shows.
-const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 
 /// The parsed `[homelab]` section; `None` keeps the placeholder.
 pub struct ParsedHomelab {
@@ -94,7 +93,7 @@ struct HomelabView {
 
 fn build() -> HomelabView {
     HomelabView {
-        message: HOMELAB_PLACEHOLDER,
+        message: text::HOMELAB_PLACEHOLDER,
     }
 }
 
