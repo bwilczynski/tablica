@@ -4,7 +4,7 @@ A small, self-hosted backend for TRMNL e-ink displays, built for a single househ
 configured once.
 
 <p align="center">
-  <img src="docs/images/family-morning.png" width="800" alt="Family dashboard in the morning: today's events and the week on the left, each kid's lessons for today on the right">
+  <img src="docs/images/family-morning.png" width="800" alt="Morning family dashboard with the shared calendar, a maths test under its lesson, and a parent meeting under school events">
 </p>
 
 <p align="center"><em>The family dashboard as the device shows it (sample data).</em></p>
@@ -18,16 +18,16 @@ configured once.
   are handled, locations are shown under the title, and anything that does not fit
   collapses into a "+N więcej" line.
 - **School timetables:** one column per kid from Librus Synergia, with each lesson's
-  start time, cancelled lessons struck through and substitutions flagged, plus a
-  one-line summary of the next school day.
+  start time, cancelled lessons struck through and substitutions flagged. Tests and
+  other lesson-linked events appear beneath the subject. Meetings and other school
+  events appear in a separate section. A second day is summarised when space permits.
 - **Weather:** current temperature and conditions from Open-Meteo, today's high and low,
   and when rain or snow is likely.
 - **Follows the day:** in the morning it features today's lessons; after a configurable
-  time (`switch_at`) it moves on to the next school day and tomorrow's forecast, while
-  still showing when today's lessons end.
+  time (`switch_at`) it moves on to the next school day and tomorrow's forecast.
 
 <p align="center">
-  <img src="docs/images/family-evening.png" width="600" alt="Family dashboard in the evening: tomorrow's lessons are featured and today's are summarised">
+  <img src="docs/images/family-evening.png" width="600" alt="Evening family dashboard with tomorrow's lessons featured, a chemistry quiz under its lesson, and today's lesson times summarised">
 </p>
 
 <p align="center"><em>The same dashboard after <code>switch_at</code>: tomorrow comes first.</em></p>

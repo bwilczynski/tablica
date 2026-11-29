@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::sources::librus::school_calendar::SchoolEvent;
 use crate::test_support::{
-    date, sample_view_evening, sample_view_morning, seeded_family, time, warsaw, worst_case_inputs,
+    date, sample_inputs, sample_view_morning, seeded_family, time, warsaw, worst_case_inputs,
     worst_case_view,
 };
 use crate::view::FamilyView;
@@ -107,9 +107,9 @@ fn write_previews() {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/preview");
     std::fs::create_dir_all(&out).unwrap();
     let jobs = [
-        ("family-morning-2bit", sample_view_morning(), BitDepth::Two),
-        ("family-evening-2bit", sample_view_evening(), BitDepth::Two),
-        ("family-morning-1bit", sample_view_morning(), BitDepth::One),
+        ("family-morning-2bit", family_preview(7), BitDepth::Two),
+        ("family-evening-2bit", family_preview(19), BitDepth::Two),
+        ("family-morning-1bit", family_preview(7), BitDepth::One),
         ("family-worst-2bit", worst_case_view(), BitDepth::Two),
         (
             "family-school-events-2bit",
@@ -122,6 +122,38 @@ fn write_previews() {
         assert!(png.len() <= MAX_PNG_BYTES, "{name}: {} bytes", png.len());
         std::fs::write(out.join(format!("{name}.png")), png).unwrap();
     }
+}
+
+fn family_preview(hour: u32) -> FamilyView {
+    let now = warsaw(2026, 11, 25, hour, 0);
+    let mut sample = sample_inputs(now);
+    sample.timetables[0].as_mut().unwrap().data.school_events = vec![
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 25),
+            title: "Sprawdzian · Ułamki".into(),
+            subject: Some("Matematyka".into()),
+            lesson_number: None,
+            start: None,
+        },
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 26),
+            title: "Kartkówka · Budowa atomu".into(),
+            subject: Some("Chemia".into()),
+            lesson_number: None,
+            start: None,
+        },
+    ];
+    sample.timetables[1].as_mut().unwrap().data.school_events = vec![SchoolEvent {
+        id: None,
+        date: date(2026, 11, 27),
+        title: "Zebranie z rodzicami".into(),
+        subject: None,
+        lesson_number: None,
+        start: Some(time(17, 0)),
+    }];
+    crate::view::build(&sample.inputs(now))
 }
 
 fn school_events_view() -> FamilyView {
