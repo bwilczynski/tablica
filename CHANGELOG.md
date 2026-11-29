@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9](https://github.com/bwilczynski/tablica/compare/v0.1.8...v0.1.9) (2026-11-29)
+
+
+### Added
+
+* add an in-memory source cache ([17404ba](https://github.com/bwilczynski/tablica/commit/17404ba1b3e1f3ac16aef28a9fe184fee41c57dd))
+* add twydo-pair to pair tablica with the Twydo gateway ([10324c4](https://github.com/bwilczynski/tablica/commit/10324c475ea5a0aa1bce5fc3e799b746343535a5))
+* build the homelab health column ([b6efa28](https://github.com/bwilczynski/tablica/commit/b6efa28e8e691e41c0e7a6b270483c42b1aa2230))
+* build the homelab task column ([eb48dc2](https://github.com/bwilczynski/tablica/commit/eb48dc2d83b4144b13b2e1a377a1889c21902765))
+* parse the [homelab] config section ([4780e58](https://github.com/bwilczynski/tablica/commit/4780e58dc188cb24724dbe578730e898d01e38e7))
+* read Synology health through the synoctl library ([4e5195a](https://github.com/bwilczynski/tablica/commit/4e5195aae84b9e68b2252a690dcaad5168ac5737))
+* read Twydo views through the gateway's display role ([60554a3](https://github.com/bwilczynski/tablica/commit/60554a3fb038bca8b2f5073411e0bafd8be842fc))
+* read UniFi health through the unifictl library ([0af2b89](https://github.com/bwilczynski/tablica/commit/0af2b89fd2d2343f479772b5b093a5ab20f55a03))
+* render the homelab dashboard ([d9fe0e5](https://github.com/bwilczynski/tablica/commit/d9fe0e54b5903896ae301ec6cd30b175dc6e05f9))
+
 ## [0.1.8](https://github.com/bwilczynski/tablica/compare/v0.1.7...v0.1.8) (2026-11-28)
 
 
