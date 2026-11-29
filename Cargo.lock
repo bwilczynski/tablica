@@ -3651,6 +3651,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "synoctl"
+version = "0.3.0"
+source = "git+https://github.com/bwilczynski/synoctl?tag=v0.3.0#d88dca8fe7d659766a14ec3fd8bd8cda5e9f8e13"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "jiff",
+ "reqwest",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tabwriter",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "synstructure"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3765,6 +3783,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "synoctl",
  "tablica-core",
  "tablica-weather",
  "tempfile",
