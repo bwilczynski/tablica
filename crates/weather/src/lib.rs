@@ -1,13 +1,51 @@
-//! Open-Meteo forecast source.
+//! Open-Meteo forecast source, shared by the dashboards that show weather.
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
-use super::SourceError;
-use crate::config::WeatherConfig;
-use crate::text::{Condition, PrecipKind};
 use tracing::debug;
+
+/// Minimum precipitation probability (percent) worth mentioning.
+pub const PRECIP_THRESHOLD: u8 = 30;
+
+/// Failure of a forecast fetch.
+#[derive(Debug, thiserror::Error)]
+pub enum WeatherError {
+    #[error("http error: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("unexpected http status {0}")]
+    Status(u16),
+    /// A fixed message: parse errors never carry text from the response.
+    #[error("cannot parse response: {0}")]
+    Parse(&'static str),
+}
+
+/// Where to forecast.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct WeatherConfig {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Weather condition, shared by sources and views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Condition {
+    Clear,
+    PartlyCloudy,
+    Cloudy,
+    Fog,
+    Rain,
+    Snow,
+    Storm,
+}
+
+/// Kind of expected precipitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrecipKind {
+    Rain,
+    Snow,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Weather {
@@ -15,6 +53,9 @@ pub struct Weather {
     pub current: Condition,
     pub today: Daily,
     pub tomorrow: Daily,
+    /// The days after tomorrow, when more than two were requested.
+    #[serde(default)]
+    pub later: Vec<Daily>,
     pub hourly: Vec<HourlyPrecip>,
 }
 
@@ -39,7 +80,21 @@ impl Weather {
     pub fn day(&self, date: NaiveDate) -> Option<&Daily> {
         [&self.today, &self.tomorrow]
             .into_iter()
+            .chain(&self.later)
             .find(|d| d.date == date)
+    }
+
+    /// The first hour of `day` at or after `from_hour` whose precipitation
+    /// probability reaches `threshold`.
+    pub fn first_precip(
+        &self,
+        day: NaiveDate,
+        from_hour: u32,
+        threshold: u8,
+    ) -> Option<&HourlyPrecip> {
+        self.hourly
+            .iter()
+            .find(|h| h.at.date() == day && h.at.hour() >= from_hour && h.probability >= threshold)
     }
 }
 
@@ -101,7 +156,7 @@ struct RawHourly {
 }
 
 /// Parses an Open-Meteo forecast response.
-pub fn parse(json: &str) -> Result<Weather, SourceError> {
+pub fn parse(json: &str) -> Result<Weather, WeatherError> {
     let raw: Raw = serde_json::from_str(json).map_err(|e| {
         debug!(
             source = "weather",
@@ -109,10 +164,10 @@ pub fn parse(json: &str) -> Result<Weather, SourceError> {
             column = e.column(),
             "parse failed"
         );
-        SourceError::Parse("forecast JSON does not match the expected shape")
+        WeatherError::Parse("forecast JSON does not match the expected shape")
     })?;
     let d = &raw.daily;
-    let day = |i: usize| -> Result<Daily, SourceError> {
+    let day = |i: usize| -> Result<Daily, WeatherError> {
         match (
             d.time.get(i),
             d.weather_code.get(i),
@@ -121,17 +176,17 @@ pub fn parse(json: &str) -> Result<Weather, SourceError> {
         ) {
             (Some(time), Some(&code), Some(&max_c), Some(&min_c)) => Ok(Daily {
                 date: NaiveDate::parse_from_str(time, "%Y-%m-%d")
-                    .map_err(|_| SourceError::Parse("bad daily date"))?,
+                    .map_err(|_| WeatherError::Parse("bad daily date"))?,
                 max_c,
                 min_c,
                 condition: condition_from_wmo(code),
             }),
-            _ => Err(SourceError::Parse("missing daily entry")),
+            _ => Err(WeatherError::Parse("missing daily entry")),
         }
     };
     let h = &raw.hourly;
     if h.precipitation_probability.len() != h.time.len() || h.weather_code.len() != h.time.len() {
-        return Err(SourceError::Parse("hourly arrays differ in length"));
+        return Err(WeatherError::Parse("hourly arrays differ in length"));
     }
     let mut hourly = Vec::with_capacity(h.time.len());
     for ((time, prob), &code) in h
@@ -142,7 +197,7 @@ pub fn parse(json: &str) -> Result<Weather, SourceError> {
     {
         // Open-Meteo local times carry no seconds or offset.
         let at = NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%M")
-            .map_err(|_| SourceError::Parse("bad hourly time"))?;
+            .map_err(|_| WeatherError::Parse("bad hourly time"))?;
         hourly.push(HourlyPrecip {
             at,
             probability: prob.unwrap_or(0.0).clamp(0.0, 100.0).round() as u8,
@@ -154,17 +209,19 @@ pub fn parse(json: &str) -> Result<Weather, SourceError> {
         current: condition_from_wmo(raw.current.weather_code),
         today: day(0)?,
         tomorrow: day(1)?,
+        later: (2..d.time.len()).map(day).collect::<Result<_, _>>()?,
         hourly,
     })
 }
 
-/// Fetches and parses the two-day forecast.
+/// Fetches and parses a forecast covering `forecast_days` days.
 pub async fn fetch(
     client: &reqwest::Client,
     base_url: &str,
     cfg: &WeatherConfig,
     tz: Tz,
-) -> Result<Weather, SourceError> {
+    forecast_days: u8,
+) -> Result<Weather, WeatherError> {
     let url = format!("{}/v1/forecast", base_url.trim_end_matches('/'));
     let resp = client
         .get(url)
@@ -181,13 +238,13 @@ pub async fn fetch(
                 "precipitation_probability,weather_code".to_string(),
             ),
             ("timezone", tz.name().to_string()),
-            ("forecast_days", "2".to_string()),
+            ("forecast_days", forecast_days.to_string()),
         ])
         .send()
         .await?;
     let status = resp.status();
     if !status.is_success() {
-        return Err(SourceError::Status(status.as_u16()));
+        return Err(WeatherError::Status(status.as_u16()));
     }
     parse(&resp.text().await?)
 }
@@ -198,7 +255,7 @@ mod tests {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const FIXTURE: &str = include_str!("../../tests/fixtures/weather/forecast.json");
+    const FIXTURE: &str = include_str!("../tests/fixtures/forecast.json");
 
     #[test]
     fn wmo_mapping() {
@@ -267,7 +324,7 @@ mod tests {
 
     #[test]
     fn parse_rejects_garbage() {
-        assert!(matches!(parse("{}"), Err(SourceError::Parse(_))));
+        assert!(matches!(parse("{}"), Err(WeatherError::Parse(_))));
     }
 
     #[tokio::test]
@@ -301,6 +358,7 @@ mod tests {
             &server.uri(),
             &cfg,
             Tz::Europe__Warsaw,
+            2,
         )
         .await
         .unwrap();
@@ -318,9 +376,87 @@ mod tests {
             latitude: 1.0,
             longitude: 2.0,
         };
-        let err = fetch(&reqwest::Client::new(), &server.uri(), &cfg, Tz::UTC)
+        let err = fetch(&reqwest::Client::new(), &server.uri(), &cfg, Tz::UTC, 2)
             .await
             .unwrap_err();
-        assert!(matches!(err, SourceError::Status(503)));
+        assert!(matches!(err, WeatherError::Status(503)));
+    }
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn four_day_json() -> String {
+        r#"{
+            "current": {"temperature_2m": 1.0, "weather_code": 3},
+            "daily": {"time": ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"],
+                      "weather_code": [3, 61, 71, 0],
+                      "temperature_2m_max": [5.0, 6.0, 1.0, 2.0],
+                      "temperature_2m_min": [1.0, 2.0, -3.0, -2.0]},
+            "hourly": {"time": [], "precipitation_probability": [], "weather_code": []}
+        }"#
+        .to_string()
+    }
+
+    const TWO_DAY_CACHE_JSON: &str = r#"{
+        "current_temp_c": 4.4, "current": "Cloudy",
+        "today": {"date": "2026-11-25", "max_c": 6.0, "min_c": 1.0, "condition": "Rain"},
+        "tomorrow": {"date": "2026-11-26", "max_c": 3.0, "min_c": -1.0, "condition": "Snow"},
+        "hourly": []
+    }"#;
+
+    #[test]
+    fn parse_keeps_days_after_tomorrow_in_later() {
+        let w = parse(&four_day_json()).unwrap();
+        assert_eq!(w.today.date, d(2026, 11, 29));
+        assert_eq!(w.tomorrow.date, d(2026, 11, 30));
+        assert_eq!(
+            w.later.iter().map(|x| x.date).collect::<Vec<_>>(),
+            [d(2026, 12, 1), d(2026, 12, 2)]
+        );
+        assert_eq!(w.day(d(2026, 12, 2)).unwrap().date, d(2026, 12, 2));
+    }
+
+    #[test]
+    fn cache_without_later_loads() {
+        let w: Weather = serde_json::from_str(TWO_DAY_CACHE_JSON).unwrap();
+        assert!(w.later.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fetch_sends_forecast_days() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("forecast_days", "4"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(four_day_json()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let cfg = WeatherConfig {
+            latitude: 1.0,
+            longitude: 2.0,
+        };
+        let w = fetch(&reqwest::Client::new(), &server.uri(), &cfg, Tz::UTC, 4)
+            .await
+            .unwrap();
+        assert_eq!(w.later.len(), 2);
+    }
+
+    #[test]
+    fn first_precip_skips_earlier_hours_and_low_probability() {
+        let day = d(2026, 11, 25);
+        let hp = |h, probability| HourlyPrecip {
+            at: day.and_hms_opt(h, 0, 0).unwrap(),
+            probability,
+            kind: PrecipKind::Rain,
+        };
+        let mut w: Weather = serde_json::from_str(TWO_DAY_CACHE_JSON).unwrap();
+        w.hourly = vec![hp(14, 80), hp(15, 20), hp(16, 40)];
+        let got = w.first_precip(day, 15, PRECIP_THRESHOLD).unwrap();
+        assert_eq!(got.at.time(), day.and_hms_opt(16, 0, 0).unwrap().time());
+        assert!(
+            w.first_precip(d(2026, 11, 26), 0, PRECIP_THRESHOLD)
+                .is_none()
+        );
     }
 }

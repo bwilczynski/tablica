@@ -2,7 +2,8 @@
 
 pub mod calendar;
 pub mod librus;
-pub mod weather;
+
+pub use tablica_weather as weather;
 
 #[cfg(test)]
 pub(crate) mod test_logs {
@@ -62,4 +63,15 @@ pub enum SourceError {
     CredentialsRejected(String),
     #[error("page is not a timetable")]
     NotTimetable,
+}
+
+impl From<tablica_weather::WeatherError> for SourceError {
+    fn from(e: tablica_weather::WeatherError) -> Self {
+        use tablica_weather::WeatherError as W;
+        match e {
+            W::Http(e) => Self::Http(e),
+            W::Status(c) => Self::Status(c),
+            W::Parse(m) => Self::Parse(m),
+        }
+    }
 }

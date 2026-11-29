@@ -4,6 +4,7 @@ use chrono::NaiveTime;
 use serde::Deserialize;
 
 use tablica_core::config::{ConfigError, REDACTED, Secrets};
+pub use tablica_weather::WeatherConfig;
 
 const SECTION: &str = "family";
 
@@ -21,12 +22,6 @@ pub struct KidConfig {
     pub label: String,
     pub librus_login: String,
     pub librus_password: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-pub struct WeatherConfig {
-    pub latitude: f64,
-    pub longitude: f64,
 }
 
 impl std::fmt::Debug for FamilyConfig {

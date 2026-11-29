@@ -93,13 +93,13 @@ pub async fn refresh_weather_once(
     cache: &SourceCache<Weather>,
     now: DateTime<Utc>,
 ) -> Result<(), SourceError> {
-    match weather::fetch(http, base_url, cfg, tz).await {
+    match weather::fetch(http, base_url, cfg, tz, 2).await {
         Ok(w) => {
             stored("weather", cache.put(w, now));
             info!("weather refreshed");
             Ok(())
         }
-        Err(e) => Err(fail("weather", cache, e, now)),
+        Err(e) => Err(fail("weather", cache, SourceError::from(e), now)),
     }
 }
 
