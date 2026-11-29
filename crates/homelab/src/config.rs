@@ -1,0 +1,422 @@
+//! The `[homelab]` config section.
+
+use serde::Deserialize;
+
+use tablica_core::config::{ConfigError, REDACTED, Secrets};
+use tablica_weather::WeatherConfig;
+
+const SECTION: &str = "homelab";
+
+#[derive(Clone, Debug)]
+pub struct HomelabConfig {
+    pub twydo: Option<TwydoConfig>,
+    pub unifi: Option<UnifiConfig>,
+    pub synology: Option<SynologyConfig>,
+    pub weather: Option<WeatherConfig>,
+}
+
+#[derive(Clone)]
+pub struct TwydoConfig {
+    pub url: String,
+    pub key: String,
+}
+
+#[derive(Clone)]
+pub struct UnifiConfig {
+    pub host: String,
+    pub auth: UnifiAuth,
+    pub site: String,
+    pub insecure_tls: bool,
+}
+
+#[derive(Clone)]
+pub enum UnifiAuth {
+    ApiKey(String),
+    Session { username: String, password: String },
+}
+
+#[derive(Clone)]
+pub struct SynologyConfig {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub insecure_tls: bool,
+    pub auth_version: u32,
+}
+
+impl std::fmt::Debug for TwydoConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TwydoConfig")
+            .field("url", &self.url)
+            .field("key", &REDACTED)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for UnifiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnifiConfig")
+            .field("host", &self.host)
+            .field("auth", &self.auth)
+            .field("site", &self.site)
+            .field("insecure_tls", &self.insecure_tls)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for UnifiAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ApiKey(_) => f.debug_tuple("ApiKey").field(&REDACTED).finish(),
+            Self::Session { .. } => f
+                .debug_struct("Session")
+                .field("username", &REDACTED)
+                .field("password", &REDACTED)
+                .finish(),
+        }
+    }
+}
+
+impl std::fmt::Debug for SynologyConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SynologyConfig")
+            .field("host", &self.host)
+            .field("username", &REDACTED)
+            .field("password", &REDACTED)
+            .field("insecure_tls", &self.insecure_tls)
+            .field("auth_version", &self.auth_version)
+            .finish()
+    }
+}
+
+// ---- raw (serde) shapes mirroring the TOML ----
+
+#[derive(Deserialize)]
+struct RawHomelab {
+    twydo: Option<RawTwydo>,
+    unifi: Option<RawUnifi>,
+    synology: Option<RawSynology>,
+    weather: Option<WeatherConfig>,
+}
+
+#[derive(Deserialize)]
+struct RawTwydo {
+    url: String,
+    key_secret: Option<String>,
+    key_env: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawUnifi {
+    host: String,
+    api_key_secret: Option<String>,
+    api_key_env: Option<String>,
+    username_secret: Option<String>,
+    username_env: Option<String>,
+    password_secret: Option<String>,
+    password_env: Option<String>,
+    #[serde(default = "default_site")]
+    site: String,
+    #[serde(default)]
+    insecure_tls: bool,
+}
+
+#[derive(Deserialize)]
+struct RawSynology {
+    host: String,
+    username_secret: Option<String>,
+    username_env: Option<String>,
+    password_secret: Option<String>,
+    password_env: Option<String>,
+    #[serde(default)]
+    insecure_tls: bool,
+    #[serde(default = "default_auth_version")]
+    auth_version: u32,
+}
+
+fn default_site() -> String {
+    "default".to_owned()
+}
+
+fn default_auth_version() -> u32 {
+    6
+}
+
+fn invalid(message: impl Into<String>) -> ConfigError {
+    ConfigError::Dashboard {
+        section: SECTION.to_owned(),
+        message: message.into(),
+    }
+}
+
+fn parse_unifi(raw: RawUnifi, secrets: &Secrets) -> Result<UnifiConfig, ConfigError> {
+    let has_key = raw.api_key_secret.is_some() || raw.api_key_env.is_some();
+    let has_session = raw.username_secret.is_some()
+        || raw.username_env.is_some()
+        || raw.password_secret.is_some()
+        || raw.password_env.is_some();
+    let auth = match (has_key, has_session) {
+        (true, false) => UnifiAuth::ApiKey(secrets.resolve(
+            "homelab.unifi",
+            "api_key",
+            raw.api_key_secret.as_deref(),
+            raw.api_key_env.as_deref(),
+        )?),
+        (false, true) => UnifiAuth::Session {
+            username: secrets.resolve(
+                "homelab.unifi",
+                "username",
+                raw.username_secret.as_deref(),
+                raw.username_env.as_deref(),
+            )?,
+            password: secrets.resolve(
+                "homelab.unifi",
+                "password",
+                raw.password_secret.as_deref(),
+                raw.password_env.as_deref(),
+            )?,
+        },
+        _ => {
+            return Err(invalid(
+                "[homelab.unifi] needs api_key_* or username_*/password_*",
+            ));
+        }
+    };
+    Ok(UnifiConfig {
+        host: raw.host,
+        auth,
+        site: raw.site,
+        insecure_tls: raw.insecure_tls,
+    })
+}
+
+/// Parses the optional `[homelab]` section and resolves its secrets. `None` means
+/// nothing is configured and the placeholder stays.
+pub fn parse_config(
+    section: Option<&toml::Value>,
+    secrets: &Secrets,
+) -> Result<Option<HomelabConfig>, ConfigError> {
+    let Some(section) = section else {
+        return Ok(None);
+    };
+    let raw: RawHomelab = section
+        .clone()
+        .try_into()
+        .map_err(|e: toml::de::Error| invalid(e.to_string().trim().replace('\n', " ")))?;
+
+    let twydo = raw
+        .twydo
+        .map(|t| {
+            Ok::<_, ConfigError>(TwydoConfig {
+                key: secrets.resolve(
+                    "homelab.twydo",
+                    "key",
+                    t.key_secret.as_deref(),
+                    t.key_env.as_deref(),
+                )?,
+                url: t.url,
+            })
+        })
+        .transpose()?;
+    let unifi = raw.unifi.map(|u| parse_unifi(u, secrets)).transpose()?;
+    let synology = raw
+        .synology
+        .map(|s| {
+            Ok::<_, ConfigError>(SynologyConfig {
+                username: secrets.resolve(
+                    "homelab.synology",
+                    "username",
+                    s.username_secret.as_deref(),
+                    s.username_env.as_deref(),
+                )?,
+                password: secrets.resolve(
+                    "homelab.synology",
+                    "password",
+                    s.password_secret.as_deref(),
+                    s.password_env.as_deref(),
+                )?,
+                host: s.host,
+                insecure_tls: s.insecure_tls,
+                auth_version: s.auth_version,
+            })
+        })
+        .transpose()?;
+
+    if twydo.is_none() && unifi.is_none() && synology.is_none() && raw.weather.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(HomelabConfig {
+        twydo,
+        unifi,
+        synology,
+        weather: raw.weather,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    fn parse_str(toml: &str, dir: &Path) -> Result<Option<HomelabConfig>, ConfigError> {
+        let table: toml::Table = toml::from_str(toml).unwrap();
+        parse_config(table.get("homelab"), &Secrets::new(dir.to_owned()))
+    }
+
+    fn secrets_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, value) in [
+            ("twydo_key", "SECRETTWYDO\n"),
+            ("unifi_key", "SECRETUNIFI\n"),
+            ("unifi_user", "SECRETUSER\n"),
+            ("unifi_pass", "SECRETPASS\n"),
+            ("nas_user", "SECRETNASUSER\n"),
+            ("nas_pass", "SECRETNASPASS\n"),
+        ] {
+            fs::write(dir.path().join(name), value).unwrap();
+        }
+        dir
+    }
+
+    const FULL: &str = r#"
+[homelab.twydo]
+url = "https://twydo.example.com"
+key_secret = "twydo_key"
+
+[homelab.unifi]
+host = "https://unifi.example.com"
+api_key_secret = "unifi_key"
+
+[homelab.synology]
+host = "https://nas.example.com:5001"
+username_secret = "nas_user"
+password_secret = "nas_pass"
+
+[homelab.weather]
+latitude = 52.0
+longitude = 21.0
+"#;
+
+    #[test]
+    fn missing_section_is_none() {
+        let s = secrets_dir();
+        assert!(parse_str("", s.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn empty_section_is_none() {
+        let s = secrets_dir();
+        assert!(parse_str("[homelab]\n", s.path()).unwrap().is_none());
+        assert!(
+            parse_str("[homelab]\ntoken = \"x\"\n", s.path())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn full_section_parses() {
+        let s = secrets_dir();
+        let c = parse_str(FULL, s.path()).unwrap().unwrap();
+        let twydo = c.twydo.unwrap();
+        assert_eq!(twydo.url, "https://twydo.example.com");
+        assert_eq!(twydo.key, "SECRETTWYDO");
+        let unifi = c.unifi.unwrap();
+        assert_eq!(unifi.host, "https://unifi.example.com");
+        assert!(matches!(&unifi.auth, UnifiAuth::ApiKey(k) if k == "SECRETUNIFI"));
+        assert_eq!(unifi.site, "default");
+        assert!(!unifi.insecure_tls);
+        let nas = c.synology.unwrap();
+        assert_eq!(nas.username, "SECRETNASUSER");
+        assert_eq!(nas.password, "SECRETNASPASS");
+        assert!(!nas.insecure_tls);
+        assert_eq!(nas.auth_version, 6);
+        assert_eq!(
+            c.weather.unwrap(),
+            WeatherConfig {
+                latitude: 52.0,
+                longitude: 21.0
+            }
+        );
+    }
+
+    #[test]
+    fn unifi_session_auth_and_overrides() {
+        let s = secrets_dir();
+        let toml = r#"
+[homelab.unifi]
+host = "h"
+username_secret = "unifi_user"
+password_secret = "unifi_pass"
+site = "home"
+insecure_tls = true
+
+[homelab.synology]
+host = "n"
+username_secret = "nas_user"
+password_secret = "nas_pass"
+auth_version = 7
+"#;
+        let c = parse_str(toml, s.path()).unwrap().unwrap();
+        let unifi = c.unifi.unwrap();
+        assert!(matches!(&unifi.auth,
+            UnifiAuth::Session { username, password }
+                if username == "SECRETUSER" && password == "SECRETPASS"));
+        assert_eq!(unifi.site, "home");
+        assert!(unifi.insecure_tls);
+        assert_eq!(c.synology.unwrap().auth_version, 7);
+    }
+
+    #[test]
+    fn unifi_needs_exactly_one_auth() {
+        let s = secrets_dir();
+        for body in [
+            "host = \"h\"\n",
+            "host = \"h\"\napi_key_secret = \"unifi_key\"\nusername_secret = \"unifi_user\"\npassword_secret = \"unifi_pass\"\n",
+        ] {
+            let err = parse_str(&format!("[homelab.unifi]\n{body}"), s.path()).unwrap_err();
+            assert!(
+                matches!(&err, ConfigError::Dashboard { section, message }
+                    if section == "homelab"
+                        && message == "[homelab.unifi] needs api_key_* or username_*/password_*"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_secret_is_an_error_naming_it() {
+        let s = secrets_dir();
+        fs::remove_file(s.path().join("twydo_key")).unwrap();
+        let err = parse_str(FULL, s.path()).unwrap_err();
+        assert!(err.to_string().contains("twydo_key"), "{err}");
+    }
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let s = secrets_dir();
+        let session = r#"
+[homelab.unifi]
+host = "h"
+username_secret = "unifi_user"
+password_secret = "unifi_pass"
+"#;
+        for toml in [FULL, session] {
+            let c = parse_str(toml, s.path()).unwrap().unwrap();
+            for dump in [format!("{c:?}"), format!("{c:#?}")] {
+                for marker in [
+                    "SECRETTWYDO",
+                    "SECRETUNIFI",
+                    "SECRETUSER",
+                    "SECRETPASS",
+                    "SECRETNASUSER",
+                    "SECRETNASPASS",
+                ] {
+                    assert!(!dump.contains(marker), "{marker} leaked in {dump}");
+                }
+                assert!(dump.contains("<redacted>"));
+            }
+        }
+    }
+}

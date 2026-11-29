@@ -199,6 +199,18 @@ fn homelab_section_with_keys_is_ignored() {
 }
 
 #[test]
+fn homelab_twydo_secret_missing_is_an_error() {
+    let s = secrets();
+    let toml = format!(
+        "{MINIMAL}\n[homelab.twydo]\nurl = \"http://t\"\nkey_secret = \"no_such_secret\"\n"
+    );
+    let Err(err) = load_with(&toml, s.path(), &entries()) else {
+        panic!("a missing twydo secret must fail the load");
+    };
+    assert!(err.to_string().contains("no_such_secret"), "{err}");
+}
+
+#[test]
 fn mac_is_normalized() {
     let s = secrets();
     let toml = SAMPLE.replace("AA:BB:CC:DD:EE:01", "aa-bb-cc-dd-ee-01");
