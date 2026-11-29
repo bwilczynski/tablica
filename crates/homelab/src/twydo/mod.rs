@@ -11,9 +11,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub enum TwydoError {
     Connect(String),
+    /// The gateway refused a request: the JSON-RPC code and, when it is a short
+    /// token, `error.data.kind`. The gateway's message text is never kept.
     Rpc {
         code: i64,
-        message: String,
+        kind: Option<String>,
+    },
+    /// `POST /pair` answered with a non-200 status.
+    PairRefused {
+        status: u16,
+        reason: &'static str,
     },
     Protocol(&'static str),
     /// The three views came from different states of the daemon.
@@ -24,7 +31,14 @@ impl std::fmt::Display for TwydoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Connect(m) => write!(f, "twydo connection failed: {m}"),
-            Self::Rpc { code, message } => write!(f, "twydo refused ({code}): {message}"),
+            Self::Rpc {
+                code,
+                kind: Some(kind),
+            } => write!(f, "twydo refused ({code}, {kind})"),
+            Self::Rpc { code, kind: None } => write!(f, "twydo refused ({code})"),
+            Self::PairRefused { status, reason } => {
+                write!(f, "twydo pairing refused ({status}): {reason}")
+            }
             Self::Protocol(m) => write!(f, "twydo protocol error: {m}"),
             Self::Incoherent => write!(f, "twydo views were not from one state"),
         }

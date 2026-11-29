@@ -50,8 +50,10 @@ library's types), so view building is pure and fully unit-testable.
 - Blocking library calls get per-request client timeouts through the clients' own
   `with_timeout`. `tokio::time::timeout` around a `spawn_blocking` does not stop the
   thread. Each source has at most one poll in flight, which `run_poller` already
-  guarantees because it awaits the job. On shutdown, an in-flight blocking poll finishes
-  within its per-request timeout.
+  guarantees because it awaits the job. On shutdown the runtime waits at most 500 ms
+  (`shutdown_timeout`) for blocking work and then exits. Per-request HTTP timeouts bound
+  individual requests only; a poll may issue several requests and is not guaranteed to
+  finish before exit.
 - Commit messages follow Conventional Commits and carry **no** AI attribution trailer.
 
 ## Review Focus

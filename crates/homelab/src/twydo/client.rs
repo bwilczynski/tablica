@@ -92,14 +92,7 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
                     continue;
                 };
                 if let Some(error) = frame.get("error") {
-                    return Err(TwydoError::Rpc {
-                        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        message: error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    });
+                    return Err(refusal(error));
                 }
                 let result = frame
                     .get("result")
@@ -129,6 +122,24 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
     assemble(next3, today, done)
 }
 
+/// A JSON-RPC `error` object as an error: its code and `data.kind`, never its
+/// message, which may quote the request. A kind that is not a short token is dropped.
+fn refusal(error: &Value) -> TwydoError {
+    let kind = error
+        .pointer("/data/kind")
+        .and_then(Value::as_str)
+        .filter(|k| {
+            (1..=32).contains(&k.len())
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+        .map(str::to_owned);
+    TwydoError::Rpc {
+        code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+        kind,
+    }
+}
+
 /// Redeem a pairing code at `POST {url}/pair`, returning the device key.
 pub async fn pair(http: &reqwest::Client, url: &str, code: &str) -> Result<String, TwydoError> {
     let response = http
@@ -148,20 +159,34 @@ pub async fn pair(http: &reqwest::Client, url: &str, code: &str) -> Result<Strin
                 .map(str::to_owned)
                 .ok_or(TwydoError::Protocol("pair reply without key"))
         }
-        401 => Err(TwydoError::Rpc {
-            code: 401,
-            message: "invalid or expired pairing code".into(),
+        401 => Err(TwydoError::PairRefused {
+            status: 401,
+            reason: "invalid or expired pairing code",
         }),
-        other => Err(TwydoError::Rpc {
-            code: i64::from(other),
-            message: "pairing failed".into(),
+        status => Err(TwydoError::PairRefused {
+            status,
+            reason: "pairing failed",
         }),
     }
 }
 
-/// A scriptable in-process gateway, shared with the dashboard tests.
-#[cfg(test)]
-pub(crate) mod fake_gateway {
+const PAIR_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// [`pair`] with an http client that has connect and request timeouts.
+/// Errors never contain the code or the key.
+pub async fn pair_url(url: &str, code: &str) -> anyhow::Result<String> {
+    let http = reqwest::Client::builder()
+        .connect_timeout(PAIR_CONNECT_TIMEOUT)
+        .timeout(PAIR_TIMEOUT)
+        .build()
+        .map_err(|e| anyhow::anyhow!("building the http client: {}", e.without_url()))?;
+    Ok(pair(&http, url, code).await?)
+}
+
+/// A scriptable in-process gateway, shared with the dashboard and process tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake_gateway {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -173,7 +198,7 @@ pub(crate) mod fake_gateway {
 
     /// How one connection is answered.
     #[derive(Clone)]
-    pub(crate) enum Conn {
+    pub enum Conn {
         /// Answer each `views.get` with `result` of its view name
         /// (`next_3_days`, `today`, `done`).
         Views(HashMap<&'static str, Value>),
@@ -184,21 +209,21 @@ pub(crate) mod fake_gateway {
     }
 
     /// Scripts per accepted connection, in order; the last one repeats.
-    pub(crate) struct Script(pub Vec<Conn>);
+    pub struct Script(pub Vec<Conn>);
 
     /// What the gateway saw.
     #[derive(Default)]
-    pub(crate) struct Recorded {
+    pub struct Recorded {
         /// Handshake headers of each connection, names lowercased.
         pub headers: Vec<HashMap<String, String>>,
         /// Every request frame received, across connections.
         pub requests: Vec<Value>,
     }
 
-    pub(crate) type Handle = Arc<Mutex<Recorded>>;
+    pub type Handle = Arc<Mutex<Recorded>>;
 
     /// Start on `127.0.0.1:0`; returns the `http://` base url and the recorder.
-    pub(crate) async fn start(script: Script) -> (String, Handle) {
+    pub async fn start(script: Script) -> (String, Handle) {
         assert!(!script.0.is_empty());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -267,7 +292,7 @@ pub(crate) mod fake_gateway {
     }
 
     /// A `views.get` result body.
-    pub(crate) fn view(revision: u64, today: &str, sections: Value) -> Value {
+    pub fn view(revision: u64, today: &str, sections: Value) -> Value {
         json!({
             "epoch": "e1",
             "revision": revision,
@@ -278,7 +303,7 @@ pub(crate) mod fake_gateway {
     }
 
     /// Three coherent views at `revision` with a single task `uid` due today.
-    pub(crate) fn coherent(revision: u64) -> Conn {
+    pub fn coherent(revision: u64) -> Conn {
         let today = "2026-11-29";
         let row = json!({
             "uid": "t1", "title": "Buy milk", "depth": 0,
@@ -299,7 +324,7 @@ pub(crate) mod fake_gateway {
     }
 
     /// Views that disagree on the revision (`next_3_days` at 7, the rest at 8).
-    pub(crate) fn incoherent() -> Conn {
+    pub fn incoherent() -> Conn {
         let Conn::Views(mut views) = coherent(8) else {
             unreachable!()
         };
@@ -367,10 +392,34 @@ mod tests {
         });
         let (url, _) = fake::start(Script(vec![Conn::Refuse(refusal)])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
-        assert!(
-            matches!(err, TwydoError::Rpc { code: -32000, .. }),
-            "{err:?}"
+        assert_eq!(
+            err,
+            TwydoError::Rpc {
+                code: -32000,
+                kind: Some("invalid".into())
+            }
         );
+        assert_eq!(err.to_string(), "twydo refused (-32000, invalid)");
+    }
+
+    /// The message (which may quote the request) and a kind that is not a token are dropped.
+    #[tokio::test]
+    async fn rpc_error_text_is_never_kept() {
+        let refusal = json!({
+            "code": -32602,
+            "message": "unknown view 'Buy milk'",
+            "data": { "kind": "bad view: Buy milk" },
+        });
+        let (url, _) = fake::start(Script(vec![Conn::Refuse(refusal)])).await;
+        let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
+        assert_eq!(
+            err,
+            TwydoError::Rpc {
+                code: -32602,
+                kind: None
+            }
+        );
+        assert_eq!(err.to_string(), "twydo refused (-32602)");
     }
 
     #[tokio::test]
@@ -420,9 +469,9 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             err,
-            TwydoError::Rpc {
-                code: 401,
-                message: "invalid or expired pairing code".into()
+            TwydoError::PairRefused {
+                status: 401,
+                reason: "invalid or expired pairing code"
             }
         );
     }
