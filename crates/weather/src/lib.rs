@@ -51,6 +51,10 @@ pub enum PrecipKind {
 pub struct Weather {
     pub current_temp_c: f32,
     pub current: Condition,
+    /// Local wall-clock time the current conditions are for (Open-Meteo
+    /// `current.time`). `None` in caches written before this field existed.
+    #[serde(default)]
+    pub current_at: Option<NaiveDateTime>,
     pub today: Daily,
     pub tomorrow: Daily,
     /// The days after tomorrow, when more than two were requested.
@@ -136,6 +140,8 @@ struct Raw {
 
 #[derive(Deserialize)]
 struct RawCurrent {
+    #[serde(default)]
+    time: Option<String>,
     temperature_2m: f32,
     weather_code: u16,
 }
@@ -204,9 +210,17 @@ pub fn parse(json: &str) -> Result<Weather, WeatherError> {
             kind: precip_kind_from_wmo(code),
         });
     }
+    let current_at = raw
+        .current
+        .time
+        .as_deref()
+        .map(|t| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M"))
+        .transpose()
+        .map_err(|_| WeatherError::Parse("bad current time"))?;
     Ok(Weather {
         current_temp_c: raw.current.temperature_2m,
         current: condition_from_wmo(raw.current.weather_code),
+        current_at,
         today: day(0)?,
         tomorrow: day(1)?,
         later: (2..d.time.len()).map(day).collect::<Result<_, _>>()?,
@@ -303,6 +317,19 @@ mod tests {
         let old: Weather = serde_json::from_value(v).unwrap();
         assert_eq!(old.day(w.today.date), None);
         assert_eq!(old.day(w.tomorrow.date), None);
+    }
+
+    #[test]
+    fn current_time_is_kept_and_old_caches_load_without_it() {
+        let w = parse(FIXTURE).unwrap();
+        assert_eq!(
+            w.current_at,
+            Some(d(2026, 11, 25).and_hms_opt(22, 0, 0).unwrap())
+        );
+        let mut v = serde_json::to_value(&w).unwrap();
+        v.as_object_mut().unwrap().remove("current_at");
+        let old: Weather = serde_json::from_value(v).unwrap();
+        assert_eq!(old.current_at, None);
     }
 
     #[test]

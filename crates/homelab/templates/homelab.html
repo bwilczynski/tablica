@@ -1,6 +1,133 @@
 <style>
   * { box-sizing: border-box; }
-  .root { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; display: flex; align-items: center; justify-content: center; }
+  .root { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; display: flex; overflow: hidden; }
+  .center { align-items: center; justify-content: center; }
   .msg { font-size: 48px; font-weight: 700; }
+
+  /* Left column. Heights are mirrored by the *_PX constants in src/tasks_view.rs:
+     404px under the date, header 32, row 32, more 24, note 20. */
+  .L { width: 450px; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  .L.split { border-right: 3px solid #000; }
+  .L.full { width: 800px; }
+  .date { font-size: 28px; font-weight: 800; height: 34px; line-height: 34px; margin-bottom: 6px; white-space: nowrap; flex-shrink: 0; }
+  .stale { font-size: 14px; color: #555; height: 20px; line-height: 20px; white-space: nowrap; flex-shrink: 0; }
+  .dh { height: 32px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 3px; border-bottom: 2px solid #000; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+  .dh .cnt { font-weight: 600; color: #555; text-transform: none; letter-spacing: 0; }
+  .dh.od .cnt { color: #fff; }
+  .dh.od { height: 28px; margin-top: 4px; align-items: center; padding: 0 8px; border-bottom: 0; border-radius: 3px; background: #000; color: #fff; }
+  .t { height: 32px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; font-size: 21px; white-space: nowrap; }
+  .t .ti { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .t .b { width: 18px; height: 18px; border: 2.5px solid #000; border-radius: 9px; flex-shrink: 0; }
+  .t .b.cl { border-radius: 3px; }
+  .t.x { color: #aaa; }
+  .t.x .ti { text-decoration: line-through; }
+  .t.x .b { border-color: #aaa; background: #aaa; }
+  .t.e { color: #aaa; padding-left: 28px; }
+  .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; }
+  .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 600; padding-left: 28px; }
+
+  /* Right column. */
+  .R { flex: 1; min-width: 0; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; overflow: hidden; }
+  .wx { display: flex; align-items: center; gap: 14px; }
+  .ico-l { width: 92px; height: 92px; flex-shrink: 0; display: flex; }
+  .ico-l svg { width: 92px; height: 92px; }
+  .wx .temp { font-size: 76px; font-weight: 800; letter-spacing: -2px; white-space: nowrap; }
+  .wx .wt { display: flex; flex-direction: column; min-width: 0; }
+  .wx .desc { font-size: 20px; font-weight: 600; }
+  .wx .sub { font-size: 16px; color: #555; margin-top: 4px; white-space: nowrap; }
+  .fc { display: flex; gap: 8px; margin-top: 10px; }
+  .fd { flex: 1; border: 2px solid #aaa; border-radius: 6px; padding: 3px 0; font-size: 15px; display: flex; flex-direction: column; align-items: center; }
+  .fd .fb { font-size: 18px; font-weight: 700; }
+  .lbl { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #555; margin: 16px 0 4px; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 19px; height: 31px; white-space: nowrap; }
+  .row .v { margin-left: auto; font-weight: 700; }
+  .row .v.ab { margin-left: 8px; }
+  .row.q { color: #555; }
+  .bar { width: 90px; height: 12px; border: 2px solid #000; margin-left: auto; display: flex; }
+  .bar .fill { height: 8px; background: #000; }
+  .wxs { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; border-bottom: 2px solid #000; padding-bottom: 10px; white-space: nowrap; flex-shrink: 0; }
+  .ico-s { width: 30px; height: 30px; flex-shrink: 0; display: flex; }
+  .ico-s svg { width: 30px; height: 30px; }
+  .wxs .sm { font-weight: 400; color: #555; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .prob { background: #000; color: #fff; border-radius: 6px; padding: 10px 12px; margin-top: 10px; display: flex; gap: 10px; flex-shrink: 0; }
+  .prob.grey { background: #555; }
+  .prob .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .prob .ph { font-size: 22px; font-weight: 800; }
+  .prob .pd { margin-top: 3px; font-size: 16px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .morec { margin-top: 8px; font-size: 19px; font-weight: 800; }
+  .chips { margin-top: auto; padding-top: 10px; border-top: 2px solid #aaa; display: flex; flex-wrap: wrap; column-gap: 14px; font-size: 17px; font-weight: 600; flex-shrink: 0; }
+  .chips .q { color: #555; font-weight: 400; }
 </style>
-<div class="root"><div class="msg">{{ message }}</div></div>
+{%- macro section(s, overdue) %}
+  <div class="dh{% if overdue %} od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="cnt">{{ s.count }}</div>{% endif %}</div>
+  {%- if s.empty %}<div class="t e">—</div>{% endif %}
+  {%- for r in s.rows %}
+  <div class="t{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm">{{ r.right }}</div>{% endif %}</div>
+  {%- endfor %}
+  {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
+{%- endmacro %}
+{%- if placeholder %}
+<div class="root center"><div class="msg">{{ placeholder }}</div></div>
+{%- else %}
+<div class="root">
+  {%- if tasks %}
+  <div class="L {% if right %}split{% else %}full{% endif %}">
+    <div class="date">{{ tasks.date }}</div>
+    {%- if tasks.note %}<div class="stale">{{ tasks.note }}</div>{% endif %}
+    {%- if tasks.overdue %}{{ section(tasks.overdue, true) }}{% endif %}
+    {%- for d in tasks.days %}{{ section(d, false) }}{% endfor %}
+  </div>
+  {%- endif %}
+  {%- if right %}
+  <div class="R">
+    {%- set w = right.weather %}
+    {%- if right.calm %}
+    {%- if w %}
+    <div class="wx">
+      <div class="ico-l">{% include "icons/" ~ w.icon ~ ".svg" %}</div>
+      <div class="temp">{{ w.temp }}</div>
+      <div class="wt">
+        <div class="desc">{{ w.condition }}</div>
+        {%- if w.high_low %}<div class="sub">{{ w.high_low }}</div>{% endif %}
+        {%- if w.precip %}<div class="sub">{{ w.precip }}</div>{% endif %}
+        {%- if w.note %}<div class="sub">{{ w.note }}</div>{% endif %}
+      </div>
+    </div>
+    {%- if w.forecast %}
+    <div class="fc">
+      {%- for f in w.forecast %}<div class="fd"><div>{{ f.label }}</div><div class="fb">{{ f.high_low }}</div><div>{{ f.word }}</div></div>{% endfor %}
+    </div>
+    {%- endif %}
+    {%- endif %}
+    {%- if right.rows %}
+    <div class="lbl">{{ right.label }}</div>
+    {%- for r in right.rows %}
+    <div class="row{% if r.quiet %} q{% endif %}"><div>{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v{% if r.bar_pct is not none %} ab{% endif %}">{{ r.value }}</div></div>
+    {%- endfor %}
+    {%- endif %}
+    {%- else %}
+    {%- if w %}
+    <div class="wxs">
+      <div class="ico-s">{% include "icons/" ~ w.icon ~ ".svg" %}</div>
+      <div>{{ w.temp }}</div>
+      <div class="sm">{{ [w.high_low, w.precip, w.note] | select | join(" · ") }}</div>
+    </div>
+    {%- endif %}
+    {%- for c in right.cards %}
+    <div class="prob{% if c.grey %} grey{% endif %}">
+      <div class="ico-s">{% if c.grey %}{% include "icons/clock.svg" %}{% else %}{% include "icons/warn.svg" %}{% endif %}</div>
+      <div class="pt"><div class="ph">{{ c.headline }}</div>{% if c.detail %}<div class="pd">{{ c.detail }}</div>{% endif %}</div>
+    </div>
+    {%- endfor %}
+    {%- if right.more_cards %}<div class="morec">{{ right.more_cards }}</div>{% endif %}
+    {%- if right.chips or right.counts %}
+    <div class="chips">
+      {%- for c in right.chips %}<div>{{ c }}</div>{% endfor %}
+      {%- if right.counts %}<div class="q">{{ right.counts }}</div>{% endif %}
+    </div>
+    {%- endif %}
+    {%- endif %}
+  </div>
+  {%- endif %}
+</div>
+{%- endif %}

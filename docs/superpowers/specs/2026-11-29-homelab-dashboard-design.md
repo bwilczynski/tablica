@@ -186,7 +186,9 @@ family dashboard.
 - **Weather freshness:** each forecast box is keyed by its date, and days before the
   render date are dropped. If the snapshot is older than two poll intervals, `stan na
   HH:MM` (with the date if it is from an earlier day) appears under the current
-  conditions. Current temperature and conditions from an earlier day are not drawn. If
+  conditions. Current temperature and conditions from an earlier day are not drawn; the
+  day is that of Open-Meteo's `current.time` (local), so a response produced before
+  midnight and received after it counts as yesterday's. If
   there is no weather at all (cold start, or only data from an earlier day), the weather
   block is left out and the homelab rows move up.
 - **Homelab** label, then one row per area. Each has a tick, a short name and one value:
@@ -215,11 +217,14 @@ Tablica enters this state when at least one problem exists (rules below).
   time.
 - **Problem cards**, in order of severity (error before warn, then source order): a white
   icon, a headline of at most about 22 characters, and one detail line. The headline is
-  tablica's own Polish wording per area (`2 kontenery stoją`, `Dysk prawie pełny`,
-  `2 urządzenia offline`). The detail line is also built by tablica. For unifictl it
+  tablica's own Polish wording per area (`Kontenery: problem`, `Dysk prawie pełny`,
+  `2 urządzenia offline`). The containers card counts nothing: synoctl groups the names
+  of one status into one `problems` string (`stopped: immich_server, grafana`), so a
+  count of strings is not a count of containers, and the status may be restarting or
+  paused rather than stopped. The detail line is also built by tablica. For unifictl it
   comes from the row's fields, such as the names of offline devices. For synoctl it
-  comes from the row's `problems` strings, shortened to one line
-  (`immich_server, grafana`). These strings are English, and like Twydo's sync headline
+  comes from the row's `problems` strings, joined with `; ` and shortened to one line
+  (`stopped: immich_server, grafana`). These strings are English, and like Twydo's sync headline
   they are **shown as is** in the small detail line. Headlines are always Polish. At
   most 3 cards, then `+N` on the last line.
 - **WAN cards:**

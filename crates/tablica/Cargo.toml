@@ -18,6 +18,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tablica-family = { path = "../family", features = ["test-support"] }
+tablica-homelab = { path = "../homelab", features = ["test-support"] }
 axum.workspace = true
 minijinja.workspace = true
 http-body-util.workspace = true

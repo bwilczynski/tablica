@@ -251,6 +251,8 @@ fn build_with_budget(
         overdue_hidden = rows.len().saturating_sub(OVERDUE_MAX_ROWS);
         rows.truncate(OVERDUE_MAX_ROWS);
         let mut sec = section(text::OVERDUE_HEADER.to_string(), rows);
+        // The total, hidden rows included; fitting never changes it.
+        sec.count = Some(snap.overdue.len().to_string());
         sec.more = (overdue_hidden > 0).then(|| text::more(overdue_hidden));
         col.overdue = Some(sec);
     }
@@ -453,6 +455,7 @@ mod tests {
         let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Dziś", "Jutro", "Wtorek"]);
         assert_eq!(col.overdue.as_ref().unwrap().title, "Zaległe");
+        assert_eq!(col.overdue.as_ref().unwrap().count.as_deref(), Some("1"));
         assert_eq!(col.note, None);
         assert_eq!(col.days[0].rows[0].right.as_deref(), Some("18:00"));
         assert!(col.days[2].rows[0].square);
@@ -511,6 +514,7 @@ mod tests {
         let od = build_tasks(Some(&s), now).overdue.unwrap();
         assert_eq!(od.rows.len(), 3);
         assert_eq!(od.more.as_deref(), Some("+2 więcej"));
+        assert_eq!(od.count.as_deref(), Some("5"));
     }
 
     #[test]
@@ -652,6 +656,7 @@ mod tests {
         let od = col.overdue.as_ref().unwrap();
         assert_eq!(od.rows.len(), 1);
         assert_eq!(od.more.as_deref(), Some("+4 więcej"));
+        assert_eq!(od.count.as_deref(), Some("5"));
         assert_eq!(day_counts(&col), [1, 1, 1]);
     }
 
