@@ -268,6 +268,7 @@ mod tests {
         let days: BTreeMap<_, _> = (0..5)
             .map(|i| {
                 let lesson = Lesson {
+                    number: None,
                     start: t(8, 0),
                     end: t(14, 30),
                     subject: "x".into(),
@@ -280,6 +281,8 @@ mod tests {
             })
             .collect();
         Timetable {
+            school_events: vec![],
+            school_calendar_failed: false,
             weeks: vec![MON],
             days,
         }

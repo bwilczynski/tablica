@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod capture;
+pub mod school_calendar;
 pub mod timetable;
 
 pub use auth::{LibrusClient, LibrusUrls};

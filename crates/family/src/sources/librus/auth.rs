@@ -371,6 +371,27 @@ impl LibrusClient {
                 .post(url)
                 .multipart(reqwest::multipart::Form::new().text("tydzien", v.to_owned())),
         };
+        Self::page(req).await
+    }
+
+    pub(super) async fn calendar_month(
+        &self,
+        year: i32,
+        month: u32,
+    ) -> Result<String, SourceError> {
+        let url = endpoint(&self.urls.synergia, "/terminarz");
+        let form = reqwest::multipart::Form::new()
+            .text("miesiac", month.to_string())
+            .text("rok", year.to_string());
+        Self::page(self.http.post(url).multipart(form)).await
+    }
+
+    pub(super) async fn calendar_event(&self, id: u64) -> Result<String, SourceError> {
+        let url = endpoint(&self.urls.synergia, &format!("/terminarz/szczegoly/{id}"));
+        Self::page(self.http.get(url)).await
+    }
+
+    async fn page(req: RequestBuilder) -> Result<String, SourceError> {
         let resp = req.send().await?;
         let status = resp.status();
         if !status.is_success() {
