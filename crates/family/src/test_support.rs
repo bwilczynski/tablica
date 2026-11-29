@@ -132,6 +132,7 @@ pub fn weather() -> Weather {
             min_c: -1.0,
             condition: Condition::Snow,
         },
+        later: vec![],
         hourly: vec![
             HourlyPrecip {
                 at: date(2026, 11, 25).and_hms_opt(14, 0, 0).unwrap(),

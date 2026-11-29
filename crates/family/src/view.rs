@@ -10,7 +10,7 @@ use crate::caches::{CALENDAR_MAX_AGE, TIMETABLE_MAX_AGE, WEATHER_MAX_AGE};
 use crate::config::FamilyConfig;
 use crate::sources::calendar::{self, CalendarEvent, EventWhen, IcsSnapshot};
 use crate::sources::librus::timetable::{Lesson, Timetable};
-use crate::sources::weather::Weather;
+use crate::sources::weather::{PRECIP_THRESHOLD, Weather};
 use crate::text::{Condition, pl};
 use tablica_core::cache::{Stamped, is_stale};
 
@@ -30,9 +30,6 @@ const DAY_PX: u32 = 28;
 const EVENT_PX: u32 = 23;
 /// `.loc`: 16px second line.
 const LOCATION_PX: u32 = 16;
-
-/// Minimum precipitation probability worth mentioning, in percent.
-const PRECIP_THRESHOLD: u8 = 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FamilyView {
@@ -207,10 +204,7 @@ fn build_header(inputs: &FamilyInputs, today: NaiveDate) -> Header {
             .into_iter()
             .collect();
         let hour = inputs.now.hour();
-        let first = w.hourly.iter().find(|h| {
-            h.at.date() == today && h.at.hour() >= hour && h.probability >= PRECIP_THRESHOLD
-        });
-        if let Some(h) = first {
+        if let Some(h) = w.first_precip(today, hour, PRECIP_THRESHOLD) {
             parts.push(pl::precip_note(h.kind, h.probability, h.at.time()));
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
