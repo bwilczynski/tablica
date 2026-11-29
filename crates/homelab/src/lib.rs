@@ -1,6 +1,9 @@
 //! Homelab dashboard (placeholder until the dashboard exists).
 
 pub mod config;
+pub mod tasks_view;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 mod text;
 pub mod twydo;
 

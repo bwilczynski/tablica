@@ -7,6 +7,10 @@ license.workspace = true
 description = "Homelab placeholder dashboard"
 publish = false
 
+[features]
+# Sample data for other crates' tests.
+test-support = []
+
 [dependencies]
 tablica-core = { path = "../core" }
 tablica-weather = { path = "../weather" }
