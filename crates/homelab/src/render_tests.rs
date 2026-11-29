@@ -121,6 +121,140 @@ fn compact_weather_line_leaves_out_the_condition() {
     assert!(!line.contains("Pochmurno"), "{line}");
 }
 
+fn calm_weather_pixels(
+    renderer: &Renderer,
+    weather: tablica_core::cache::Stamped<tablica_weather::Weather>,
+) -> Vec<u8> {
+    let state = SampleState::Calm;
+    let caches = crate::test_support::sample_caches(state);
+    caches
+        .weather
+        .put(weather.data, weather.fetched_at)
+        .unwrap();
+    let dashboard = HomelabDashboard::seeded(sample_config(), Warsaw, caches);
+    let view = dashboard.view(sample_now(state)).unwrap();
+    let png = renderer.render("homelab", &view, BitDepth::Two).unwrap();
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height, info.line_size), (800, 480, 800));
+    pixels
+}
+
+#[test]
+fn calm_weather_details_stay_in_place_as_temperature_changes() {
+    let mut weather = sample_weather(sample_now(SampleState::Calm));
+    weather.data.current = tablica_weather::Condition::Clear;
+    weather.data.today.max_c = -2.0;
+    weather.data.today.min_c = -25.0;
+    let renderer = renderer(TemplateSource::Embedded);
+    let reference = calm_weather_pixels(&renderer, weather.clone());
+    assert!(
+        reference
+            .as_chunks::<800>()
+            .0
+            .iter()
+            .skip(18)
+            .take(92)
+            .any(|row| { row[648..778].iter().any(|&pixel| pixel < 255) })
+    );
+    for temperature in [-4.0, -28.0, 35.0] {
+        weather.data.current_temp_c = temperature;
+        let actual = calm_weather_pixels(&renderer, weather.clone());
+        let details_match = reference
+            .as_chunks::<800>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<800>().0.iter())
+            .skip(18)
+            .take(92)
+            .all(|(reference, actual)| reference[648..778] == actual[648..778]);
+        assert!(details_match, "weather details shifted at {temperature}°");
+    }
+}
+
+#[test]
+fn calm_weather_draws_the_degree_symbol_at_the_end_of_a_wide_temperature() {
+    let mut weather = sample_weather(sample_now(SampleState::Calm));
+    weather.data.current_temp_c = -88.0;
+    let renderer = renderer(TemplateSource::Embedded);
+    let pixels = calm_weather_pixels(&renderer, weather);
+    let rightmost_ink = |rows: std::ops::Range<usize>| {
+        pixels
+            .as_chunks::<800>()
+            .0
+            .iter()
+            .skip(rows.start)
+            .take(rows.len())
+            .filter_map(|row| row[528..648].iter().rposition(|&pixel| pixel < 255))
+            .max()
+            .expect("temperature has ink in both halves")
+    };
+    // The raised degree sign extends beyond the digits. An ellipsis sits on the baseline.
+    assert!(rightmost_ink(18..64) > rightmost_ink(64..110) + 8);
+}
+
+#[test]
+fn calm_weather_with_long_details_keeps_the_forecast_in_place() {
+    let now = sample_now(SampleState::Calm);
+    let mut weather = sample_weather(now);
+    let renderer = renderer(TemplateSource::Embedded);
+    let reference = calm_weather_pixels(&renderer, weather.clone());
+    weather.data.current = tablica_weather::Condition::PartlyCloudy;
+    weather.data.current_temp_c = -28.0;
+    weather.data.today.max_c = -12.0;
+    weather.data.today.min_c = -28.0;
+    weather.fetched_at -= chrono::Duration::minutes(90);
+    let actual = calm_weather_pixels(&renderer, weather);
+    let forecast_edge = |pixels: &[u8]| {
+        pixels
+            .as_chunks::<800>()
+            .0
+            .iter()
+            .skip(110)
+            .position(|row| row[490] != 255)
+            .map(|row| row + 110)
+    };
+    assert_eq!(forecast_edge(&reference), Some(120));
+    assert_eq!(forecast_edge(&actual), Some(120));
+}
+
+#[test]
+fn signed_forecast_temperatures_fit_on_one_line_inside_each_card() {
+    let mut weather = sample_weather(sample_now(SampleState::Calm));
+    let renderer = renderer(TemplateSource::Embedded);
+    let reference = calm_weather_pixels(&renderer, weather.clone());
+    weather.data.tomorrow.max_c = -12.0;
+    weather.data.tomorrow.min_c = -25.0;
+    for day in &mut weather.data.later {
+        day.max_c = -88.0;
+        day.min_c = -99.0;
+    }
+    let actual = calm_weather_pixels(&renderer, weather);
+
+    // Only the middle line inside each card should change. Borders, labels,
+    // and everything below the cards should stay in place.
+    let card_interiors = [474..567, 579..672, 684..776];
+    let mut changed_cards = [false; 3];
+    for (index, (&reference, &actual)) in reference.iter().zip(&actual).enumerate() {
+        if reference == actual {
+            continue;
+        }
+        let (x, y) = (index % 800, index / 800);
+        assert!(
+            (145..165).contains(&y),
+            "forecast changed outside its temperature line at ({x}, {y})"
+        );
+        let card = card_interiors
+            .iter()
+            .position(|interior| interior.contains(&x));
+        changed_cards[card.expect("temperature ink stays inside its card")] = true;
+    }
+    assert_eq!(changed_cards, [true; 3]);
+}
+
 #[test]
 fn labels_and_counts_come_from_the_view() {
     let calm = html(&state_view(SampleState::Calm));
