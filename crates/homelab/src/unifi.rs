@@ -1,0 +1,462 @@
+//! UniFi health snapshot, read through the `unifictl` library.
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+use unifictl::config::{Auth, Secret};
+use unifictl::model::{SiteStatus, StatusArea, Verdict, WanStatus};
+use unifictl::service::Service;
+use unifictl::unifi::client::UnifiClient;
+
+use crate::config::{UnifiAuth, UnifiConfig};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Level {
+    Ok,
+    Warn,
+    Error,
+    Unknown,
+}
+
+impl From<Verdict> for Level {
+    fn from(v: Verdict) -> Self {
+        match v {
+            Verdict::Ok | Verdict::Info | Verdict::Idle => Level::Ok,
+            Verdict::Warn => Level::Warn,
+            Verdict::Error => Level::Error,
+            Verdict::Unknown => Level::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WanState {
+    pub name: String,
+    pub level: Level,
+    pub idle: bool,
+    pub connected: bool,
+    pub down_since: Option<DateTime<Utc>>,
+    pub latency_ms: Option<i64>,
+    pub availability: Option<f64>,
+    pub availability_period_s: Option<i64>,
+    pub outages_24h: usize,
+}
+
+/// Offline and transitioning devices ("AP-Salon (upgrading)").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DevicesState {
+    pub level: Level,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WifiState {
+    pub level: Level,
+    pub clients: Option<usize>,
+    pub poor_clients: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WiredState {
+    pub level: Level,
+    pub clients: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnifiSnapshot {
+    /// Controller order.
+    pub wans: Vec<WanState>,
+    pub devices: DevicesState,
+    pub wifi: WifiState,
+    pub wired: WiredState,
+    /// `None`: could not be read.
+    pub alarms: Option<usize>,
+    /// Device firmware updates only; `None` when the area is unknown.
+    pub updates: Option<usize>,
+}
+
+/// Maps the controller's status report; an area missing from it is `Unknown`.
+pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapshot {
+    let mut snap = UnifiSnapshot {
+        wans: Vec::new(),
+        devices: DevicesState {
+            level: Level::Unknown,
+            names: Vec::new(),
+        },
+        wifi: WifiState {
+            level: Level::Unknown,
+            clients: None,
+            poor_clients: Vec::new(),
+        },
+        wired: WiredState {
+            level: Level::Unknown,
+            clients: None,
+        },
+        alarms: None,
+        updates: None,
+    };
+    for row in &status.rows {
+        let level = Level::from(row.verdict);
+        match &row.area {
+            StatusArea::Wan { wan, outages_24h } => snap.wans.push(WanState {
+                name: wan.name.clone(),
+                level,
+                idle: row.verdict == Verdict::Idle,
+                connected: wan.status == WanStatus::Connected,
+                down_since: wan.downtime.map(|s| fetched_at - TimeDelta::seconds(s)),
+                latency_ms: wan.latency,
+                availability: wan.availability,
+                availability_period_s: wan.availability_period,
+                outages_24h: outages_24h.len(),
+            }),
+            StatusArea::Devices {
+                offline,
+                transitioning,
+                ..
+            } => {
+                let mut names: Vec<String> = offline.iter().map(|d| d.name.clone()).collect();
+                names.extend(
+                    transitioning
+                        .iter()
+                        .map(|t| format!("{} ({})", t.device.name, t.state)),
+                );
+                snap.devices = DevicesState { level, names };
+            }
+            StatusArea::Wifi {
+                clients,
+                poor_clients,
+                ..
+            } => {
+                snap.wifi = WifiState {
+                    level,
+                    clients: *clients,
+                    poor_clients: poor_clients.iter().map(|c| c.name.clone()).collect(),
+                };
+            }
+            StatusArea::Wired { clients, .. } => {
+                snap.wired = WiredState {
+                    level,
+                    clients: *clients,
+                };
+            }
+            StatusArea::Alarms { count, .. } => snap.alarms = *count,
+            StatusArea::Updates { updates, .. } => {
+                // The console OS update is deliberately not counted.
+                snap.updates = (level != Level::Unknown).then_some(updates.len());
+            }
+        }
+    }
+    snap
+}
+
+/// Reads the site's status. Each request is bounded by `timeout`; the error
+/// text never carries a credential.
+pub async fn fetch(cfg: &UnifiConfig, timeout: Duration) -> Result<UnifiSnapshot, String> {
+    let cfg = cfg.clone();
+    tokio::task::spawn_blocking(move || {
+        let auth = match cfg.auth {
+            UnifiAuth::ApiKey(k) => Auth::ApiKey(Secret::Literal(k)),
+            UnifiAuth::Session { username, password } => Auth::Session {
+                username,
+                password: Secret::Literal(password),
+            },
+        };
+        let client = UnifiClient::with_base_url(
+            format!("https://{}", cfg.host),
+            auth,
+            cfg.site,
+            cfg.insecure_tls,
+        )
+        .map_err(|e| e.to_string())?
+        .with_timeout(timeout);
+        let now = Utc::now();
+        let status = Service::new(Box::new(client), 0)
+            .status(now.timestamp_millis(), &jiff::tz::TimeZone::system())
+            .map_err(|e| e.to_string())?;
+        Ok(map_status(&status, now))
+    })
+    .await
+    .map_err(|e| format!("unifi task: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use unifictl::model::{
+        DeviceRef, DeviceTransition, FirmwareUpdate, PoorClient, StatusRow, Wan, WanOutage,
+    };
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap()
+    }
+
+    fn wan(name: &str, status: WanStatus) -> Wan {
+        Wan {
+            id: name.into(),
+            name: name.into(),
+            ip_address: "1.2.3.4".into(),
+            status,
+            uptime: None,
+            downtime: None,
+            availability: None,
+            availability_period: None,
+            latency: None,
+            dns_servers: vec![],
+        }
+    }
+
+    fn wan_row(verdict: Verdict, wan: Wan, outages: usize) -> StatusRow {
+        StatusRow {
+            verdict,
+            unavailable: None,
+            area: StatusArea::Wan {
+                wan,
+                outages_24h: (0..outages)
+                    .map(|_| WanOutage {
+                        start: String::new(),
+                        end: String::new(),
+                        duration_seconds: 60,
+                        start_ms: 0,
+                        end_ms: 0,
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn row(verdict: Verdict, area: StatusArea) -> StatusRow {
+        StatusRow {
+            verdict,
+            unavailable: None,
+            area,
+        }
+    }
+
+    fn dref(name: &str) -> DeviceRef {
+        DeviceRef::new(name.into(), name.into())
+    }
+
+    fn calm() -> SiteStatus {
+        let mut w1 = wan("Internet 1", WanStatus::Connected);
+        w1.latency = Some(13);
+        w1.availability = Some(99.9);
+        w1.availability_period = Some(86400);
+        SiteStatus {
+            controller: None,
+            rows: vec![
+                wan_row(Verdict::Ok, w1, 0),
+                wan_row(Verdict::Idle, wan("Internet 2", WanStatus::Connected), 0),
+                row(
+                    Verdict::Ok,
+                    StatusArea::Devices {
+                        online: 7,
+                        total: 7,
+                        offline: vec![],
+                        transitioning: vec![],
+                    },
+                ),
+                row(
+                    Verdict::Ok,
+                    StatusArea::Wifi {
+                        access_points: 2,
+                        clients: Some(14),
+                        poor_clients: vec![],
+                    },
+                ),
+                row(
+                    Verdict::Ok,
+                    StatusArea::Wired {
+                        switches: 3,
+                        clients: Some(7),
+                    },
+                ),
+                row(
+                    Verdict::Info,
+                    StatusArea::Alarms {
+                        count: Some(3),
+                        latest: None,
+                    },
+                ),
+                row(
+                    Verdict::Ok,
+                    StatusArea::Updates {
+                        updates: vec![],
+                        console: None,
+                    },
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn maps_calm_site() {
+        let s = map_status(&calm(), now());
+        assert_eq!(s.wans.len(), 2);
+        assert_eq!(s.wans[0].name, "Internet 1");
+        assert_eq!(s.wans[0].level, Level::Ok);
+        assert!(s.wans[0].connected && !s.wans[0].idle);
+        assert_eq!(s.wans[0].latency_ms, Some(13));
+        assert_eq!(s.wans[0].down_since, None);
+        assert_eq!(s.wans[0].outages_24h, 0);
+        assert!(s.wans[1].idle && s.wans[1].connected);
+        assert_eq!(s.wans[1].level, Level::Ok);
+        assert_eq!(
+            s.devices,
+            DevicesState {
+                level: Level::Ok,
+                names: vec![]
+            }
+        );
+        assert_eq!(s.wifi.clients, Some(14));
+        assert_eq!(s.wired.clients, Some(7));
+        assert_eq!(s.alarms, Some(3));
+        assert_eq!(s.updates, Some(0));
+    }
+
+    #[test]
+    fn disconnected_wan_has_down_since() {
+        let mut w = wan("Internet 1", WanStatus::Disconnected);
+        w.downtime = Some(600);
+        let st = SiteStatus {
+            controller: None,
+            rows: vec![wan_row(Verdict::Error, w, 2)],
+        };
+        let s = map_status(&st, now());
+        assert!(!s.wans[0].connected);
+        assert_eq!(s.wans[0].level, Level::Error);
+        assert_eq!(s.wans[0].down_since, Some(now() - TimeDelta::seconds(600)));
+        assert_eq!(s.wans[0].outages_24h, 2);
+    }
+
+    #[test]
+    fn idle_wan_is_flagged_idle() {
+        let st = SiteStatus {
+            controller: None,
+            rows: vec![wan_row(
+                Verdict::Idle,
+                wan("Internet 2", WanStatus::Disconnected),
+                0,
+            )],
+        };
+        let w = &map_status(&st, now()).wans[0];
+        assert!(w.idle);
+        assert_eq!(w.level, Level::Ok);
+    }
+
+    #[test]
+    fn offline_devices_are_named() {
+        let st = SiteStatus {
+            controller: None,
+            rows: vec![
+                row(
+                    Verdict::Error,
+                    StatusArea::Devices {
+                        online: 5,
+                        total: 7,
+                        offline: vec![dref("SW-Garage")],
+                        transitioning: vec![DeviceTransition {
+                            device: dref("AP-Salon"),
+                            state: "upgrading",
+                        }],
+                    },
+                ),
+                row(
+                    Verdict::Warn,
+                    StatusArea::Wifi {
+                        access_points: 2,
+                        clients: Some(3),
+                        poor_clients: vec![PoorClient {
+                            id: "c".into(),
+                            name: "Kindle".into(),
+                            experience: 30,
+                        }],
+                    },
+                ),
+            ],
+        };
+        let s = map_status(&st, now());
+        assert_eq!(s.devices.level, Level::Error);
+        assert_eq!(s.devices.names, vec!["SW-Garage", "AP-Salon (upgrading)"]);
+        assert_eq!(s.wifi.level, Level::Warn);
+        assert_eq!(s.wifi.poor_clients, vec!["Kindle"]);
+    }
+
+    #[test]
+    fn single_unknown_area_is_question_mark() {
+        let mut st = calm();
+        st.rows[3] = StatusRow {
+            verdict: Verdict::Unknown,
+            unavailable: Some("clients".into()),
+            area: StatusArea::Wifi {
+                access_points: 0,
+                clients: None,
+                poor_clients: vec![],
+            },
+        };
+        let s = map_status(&st, now());
+        assert_eq!(s.wifi.level, Level::Unknown);
+        assert_eq!(s.wifi.clients, None);
+        assert_eq!(s.wired.level, Level::Ok);
+        assert_eq!(s.wired.clients, Some(7));
+        assert_eq!(s.devices.level, Level::Ok);
+    }
+
+    #[test]
+    fn missing_area_is_unknown() {
+        let s = map_status(
+            &SiteStatus {
+                controller: None,
+                rows: vec![],
+            },
+            now(),
+        );
+        assert!(s.wans.is_empty());
+        assert_eq!(s.devices.level, Level::Unknown);
+        assert_eq!(s.alarms, None);
+        assert_eq!(s.updates, None);
+    }
+
+    #[test]
+    fn console_update_is_not_counted() {
+        let mut st = calm();
+        st.rows[6] = row(
+            Verdict::Warn,
+            StatusArea::Updates {
+                updates: vec![FirmwareUpdate {
+                    device: dref("AP-Salon"),
+                    from: "1".into(),
+                    to: "2".into(),
+                }],
+                console: Some(unifictl::model::ConsoleUpdate {
+                    name: "UDM".into(),
+                    version: None,
+                    update_available: true,
+                }),
+            },
+        );
+        assert_eq!(map_status(&st, now()).updates, Some(1));
+    }
+
+    #[test]
+    fn availability_period_is_kept() {
+        let mut w = wan("Internet 1", WanStatus::Connected);
+        w.availability_period = Some(3600);
+        let st = SiteStatus {
+            controller: None,
+            rows: vec![wan_row(Verdict::Ok, w, 0)],
+        };
+        assert_eq!(
+            map_status(&st, now()).wans[0].availability_period_s,
+            Some(3600)
+        );
+    }
+
+    #[test]
+    fn snapshot_round_trips_through_serde() {
+        let s = map_status(&calm(), now());
+        let j = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<UnifiSnapshot>(&j).unwrap(), s);
+    }
+}
