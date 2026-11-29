@@ -7,11 +7,15 @@ use scraper::{ElementRef, Html, Node, Selector};
 use serde::{Deserialize, Serialize};
 
 use super::auth::LibrusClient;
+use super::school_calendar::SchoolEvent;
 use crate::sources::SourceError;
 
 /// One lesson cell of the timetable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Lesson {
+    /// The school's period number, which may start at zero or skip slots.
+    #[serde(default)]
+    pub number: Option<u32>,
     pub start: NaiveTime,
     pub end: NaiveTime,
     pub subject: String,
@@ -28,6 +32,10 @@ pub struct Timetable {
     /// Mondays of the weeks covered.
     pub weeks: Vec<NaiveDate>,
     pub days: BTreeMap<NaiveDate, Vec<Lesson>>,
+    #[serde(default)]
+    pub school_events: Vec<SchoolEvent>,
+    #[serde(default)]
+    pub school_calendar_failed: bool,
 }
 
 fn sel(s: &str) -> Selector {
@@ -141,6 +149,7 @@ pub fn parse_week(
         if cells.len() < 2 {
             continue;
         }
+        let number = cells[0].text().collect::<String>().trim().parse().ok();
         for (idx, cell) in cells[1..cells.len() - 1].iter().enumerate() {
             let entries: Vec<_> = cell
                 .select(&text)
@@ -175,6 +184,7 @@ pub fn parse_week(
                     continue;
                 }
                 days.entry(date).or_default().push(Lesson {
+                    number,
                     start,
                     end,
                     subject: subject.clone(),
@@ -263,6 +273,8 @@ pub async fn fetch_two_weeks(
     Ok(Timetable {
         weeks: vec![monday, next_monday],
         days,
+        school_events: Vec::new(),
+        school_calendar_failed: false,
     })
 }
 
@@ -310,6 +322,7 @@ mod tests {
         assert_eq!(
             *first,
             Lesson {
+                number: Some(1),
                 start: t(8, 0),
                 end: t(8, 45),
                 subject: "Alchemia".into(),
@@ -575,6 +588,108 @@ mod tests {
         // The next page is the same fixture shifted by a week.
         assert_eq!(tt.days.len(), 10);
         assert!(tt.days.contains_key(&d(12, 4)));
+    }
+
+    #[tokio::test]
+    async fn refresh_fetches_school_calendar_across_months_and_keeps_events_on_failure() {
+        let h = Hosts::start().await;
+        mount_login(&h).await;
+        mount_current(&h, WEEK.to_owned()).await;
+        Mock::given(method("POST"))
+            .and(path("/przegladaj_plan_lekcji"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(next_week_page()))
+            .mount(&h.synergia)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/terminarz"))
+            .and(|req: &Request| {
+                let body = String::from_utf8_lossy(&req.body);
+                body.contains("name=\"miesiac\"\r\n\r\n11\r\n")
+                    && body.contains("name=\"rok\"\r\n\r\n2026\r\n")
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"
+              <table class="kalendarz decorated center"><tr><td><div class="kalendarz-dzien">
+              <div class="kalendarz-numer-dnia">25</div><table><tr>
+              <td onclick="pokaz('/terminarz/szczegoly/42')">Sprawdzian</td>
+              </tr></table></div></td></tr></table>"#,
+            ))
+            .expect(2)
+            .up_to_n_times(2)
+            .mount(&h.synergia)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/terminarz/szczegoly/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"
+              <table class="decorated medium center"><tr><th>Nr lekcji:</th><td>1</td></tr>
+              <tr><th>Przedmiot</th><td>Ruchy</td></tr>
+              <tr><th>Rodzaj</th><td>Sprawdzian</td></tr>
+              <tr><th>Opis</th><td>Rozdział 2</td></tr></table>"#,
+            ))
+            .expect(1)
+            .up_to_n_times(1)
+            .mount(&h.synergia)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/terminarz"))
+            .and(|req: &Request| {
+                String::from_utf8_lossy(&req.body).contains("name=\"miesiac\"\r\n\r\n12\r\n")
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"
+              <table class="kalendarz decorated center"><tr><td><div class="kalendarz-dzien">
+              <div class="kalendarz-numer-dnia">6</div><table><tr><td>Zebranie</td></tr></table>
+              </div></td></tr></table>"#,
+            ))
+            .mount(&h.synergia)
+            .await;
+
+        let config = crate::test_support::config(1);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tablica_core::cache::SourceCache::open(dir.path().join("timetable.json"));
+        let now = crate::test_support::warsaw(2026, 11, 25, 7, 0);
+        crate::refresh::refresh_timetable_once(&h.urls(), &config.kids[0], &cache, now)
+            .await
+            .unwrap();
+        let first = cache.get().unwrap();
+        assert_eq!(first.data.school_events.len(), 2);
+        let [test, meeting] = first.data.school_events.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(test.subject.as_deref(), Some("Ruchy"));
+        assert_eq!(test.lesson_number, Some(1));
+        assert_eq!(test.title, "Sprawdzian · Rozdział 2");
+        assert_eq!(meeting.date, d(12, 6));
+        assert_eq!(meeting.title, "Zebranie");
+
+        let later = now + chrono::Duration::hours(1);
+        crate::refresh::refresh_timetable_once(&h.urls(), &config.kids[0], &cache, later)
+            .await
+            .unwrap();
+        let after = cache.get().unwrap();
+        assert_eq!(after.fetched_at, later);
+        assert_eq!(after.data.school_events, first.data.school_events);
+        assert!(after.data.school_calendar_failed);
+
+        // November's month mock is exhausted, so the third refresh gets a 404.
+        let later = later + chrono::Duration::hours(1);
+        crate::refresh::refresh_timetable_once(&h.urls(), &config.kids[0], &cache, later)
+            .await
+            .unwrap();
+        let after = cache.get().unwrap();
+        assert_eq!(after.fetched_at, later);
+        assert_eq!(after.data.school_events, first.data.school_events);
+        assert!(after.data.school_calendar_failed);
+
+        let empty = tablica_core::cache::SourceCache::open(dir.path().join("empty.json"));
+        crate::refresh::refresh_timetable_once(&h.urls(), &config.kids[0], &empty, now)
+            .await
+            .unwrap();
+        let fresh = empty.get().unwrap().data;
+        assert!(!fresh.days.is_empty());
+        assert!(fresh.school_events.is_empty());
+        assert!(fresh.school_calendar_failed);
     }
 
     #[tokio::test]

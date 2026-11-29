@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::sources::librus::school_calendar::SchoolEvent;
 use crate::test_support::{
-    sample_view_evening, sample_view_morning, seeded_family, worst_case_view,
+    date, sample_view_evening, sample_view_morning, seeded_family, time, warsaw, worst_case_inputs,
+    worst_case_view,
 };
 use crate::view::FamilyView;
 use tablica_core::config::BitDepth;
@@ -74,6 +76,21 @@ fn worst_case_family_render_fits_size_limit() {
 }
 
 #[test]
+fn secondary_subject_lines_respect_the_rendered_limit() {
+    let renderer = renderer(TemplateSource::Embedded);
+    let render = |limit| {
+        let mut view = school_events_view();
+        view.kids[1].summary.as_mut().unwrap().subject_line_limit = limit;
+        renderer
+            .render("family", &family_view(view), BitDepth::Two)
+            .unwrap()
+    };
+    let two_lines = render(2);
+    assert!(render(1) != two_lines);
+    assert!(render(3) != two_lines);
+}
+
+#[test]
 fn embedded_and_dir_templates_match() {
     let embedded = renderer(TemplateSource::Embedded);
     let dir = renderer(TemplateSource::Dir(templates_dir()));
@@ -94,11 +111,59 @@ fn write_previews() {
         ("family-evening-2bit", sample_view_evening(), BitDepth::Two),
         ("family-morning-1bit", sample_view_morning(), BitDepth::One),
         ("family-worst-2bit", worst_case_view(), BitDepth::Two),
+        (
+            "family-school-events-2bit",
+            school_events_view(),
+            BitDepth::Two,
+        ),
     ];
     for (name, view, depth) in jobs {
         let png = r.render("family", &family_view(view), depth).unwrap();
+        assert!(png.len() <= MAX_PNG_BYTES, "{name}: {} bytes", png.len());
         std::fs::write(out.join(format!("{name}.png")), png).unwrap();
     }
+}
+
+fn school_events_view() -> FamilyView {
+    let now = warsaw(2026, 11, 25, 7, 0);
+    let mut sample = worst_case_inputs(now);
+    let today = date(2026, 11, 25);
+    let mut events: Vec<_> = [
+        ("Edukacja wczesnoszkolna", "Kartkówka · Godziny"),
+        ("Język angielski rozszerzony", "Projekt · Moje miasto"),
+        ("Matematyka", "Sprawdzian · Ułamki"),
+        ("Muzyka", "Przesłuchanie"),
+    ]
+    .into_iter()
+    .map(|(subject, title)| SchoolEvent {
+        id: None,
+        date: today,
+        title: title.into(),
+        subject: Some(subject.into()),
+        lesson_number: None,
+        start: None,
+    })
+    .collect();
+    events.extend([
+        SchoolEvent {
+            id: None,
+            date: today,
+            title: "Zebranie z rodzicami".into(),
+            subject: None,
+            lesson_number: None,
+            start: Some(time(17, 0)),
+        },
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 28),
+            title: "Dzień otwarty".into(),
+            subject: None,
+            lesson_number: None,
+            start: Some(time(11, 0)),
+        },
+    ]);
+    sample.timetables[0].as_mut().unwrap().data.school_events = events;
+    crate::view::build(&sample.inputs(now))
 }
 
 #[test]

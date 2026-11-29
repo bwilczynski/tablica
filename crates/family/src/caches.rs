@@ -54,6 +54,8 @@ mod tests {
         };
         caches.calendar.put(snap.clone(), t(8)).unwrap();
         let timetable = Timetable {
+            school_events: vec![],
+            school_calendar_failed: false,
             weeks: vec![],
             days: Default::default(),
         };

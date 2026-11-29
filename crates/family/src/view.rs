@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::caches::{CALENDAR_MAX_AGE, TIMETABLE_MAX_AGE, WEATHER_MAX_AGE};
 use crate::config::FamilyConfig;
 use crate::sources::calendar::{self, CalendarEvent, EventWhen, IcsSnapshot};
+use crate::sources::librus::school_calendar::SchoolEvent;
 use crate::sources::librus::timetable::{Lesson, Timetable};
 use crate::sources::weather::{PRECIP_THRESHOLD, Weather};
 use crate::text::{Condition, pl};
@@ -30,6 +31,16 @@ const DAY_PX: u32 = 28;
 const EVENT_PX: u32 = 23;
 /// `.loc`: 16px second line.
 const LOCATION_PX: u32 = 16;
+// The kid column shares the same height below its heading as the calendar.
+const FOCUS_PX: u32 = 33;
+const LESSON_PX: u32 = 26;
+/// Lesson rows use 1px vertical padding when the timetable includes school events.
+const COMPACT_LESSON_PX: u32 = 22;
+const LESSON_EVENT_PX: u32 = 16;
+const SCHOOL_EVENT_PX: u32 = 20;
+const SCHOOL_SECTION_PX: u32 = 32;
+const SCHOOL_MORE_PX: u32 = 15;
+const SUMMARY_PX: u32 = 27;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FamilyView {
@@ -92,7 +103,10 @@ pub struct EventLine {
 pub struct KidCol {
     pub label: String,
     pub featured: Option<Featured>,
+    pub compact_lessons: bool,
     pub summary: Option<Summary>,
+    pub school_events: Option<SchoolEvents>,
+    pub school_calendar_note: Option<&'static str>,
     pub empty: Option<&'static str>,
     pub note: Option<String>,
 }
@@ -109,12 +123,27 @@ pub struct LessonLine {
     pub subject: String,
     pub cancelled: bool,
     pub flag: Option<String>,
+    pub events: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SchoolEvents {
+    pub heading: &'static str,
+    pub lines: Vec<SchoolEventLine>,
+    pub more: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SchoolEventLine {
+    pub when: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub title: String,
     pub subjects: Option<String>,
+    pub subject_line_limit: u32,
 }
 
 pub struct FamilyInputs<'a> {
@@ -486,7 +515,10 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
     let mut kid = KidCol {
         label: label.to_string(),
         featured: None,
+        compact_lessons: false,
         summary: None,
+        school_events: None,
+        school_calendar_note: None,
         empty: None,
         note: None,
     };
@@ -496,6 +528,9 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
     };
     kid.note = stale_note(stamped, TIMETABLE_MAX_AGE, inputs.now);
     let tt = &stamped.data;
+    kid.school_calendar_note = tt
+        .school_calendar_failed
+        .then_some(pl::SCHOOL_EVENTS_REFRESH_FAILED);
     let today = inputs.now.date_naive();
     let after_switch = inputs.now.time() >= inputs.cfg.switch_at;
 
@@ -503,6 +538,7 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
         let summary = day_lessons(tt, today).map(|l| Summary {
             title: day_title(&pl::day_short(today, today), l),
             subjects: None,
+            subject_line_limit: 0,
         });
         (next_school_day(tt, today), summary)
     } else {
@@ -517,29 +553,172 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
             .map(|(d, l)| Summary {
                 title: day_title(pl::weekday_short(d), l),
                 subjects: subject_list(l),
+                subject_line_limit: 0,
             });
         (featured, summary)
     };
 
-    match featured_day.and_then(|d| day_lessons(tt, d).map(|l| (d, l))) {
-        Some((d, lessons)) => {
-            kid.featured = Some(Featured {
-                title: day_title(&pl::day_short(d, today), lessons),
-                lessons: lessons
-                    .iter()
-                    .map(|l| LessonLine {
-                        time: pl::hm(l.start),
-                        subject: l.subject.clone(),
-                        cancelled: l.cancelled,
-                        flag: l.flag.as_deref().and_then(pl::lesson_flag),
-                    })
-                    .collect(),
-            });
+    let featured = featured_day.and_then(|d| day_lessons(tt, d).map(|l| (d, l)));
+    let mut annotations =
+        featured.map_or_else(Vec::new, |(_, lessons)| vec![vec![]; lessons.len()]);
+    let mut upcoming = Vec::new();
+    for event in &tt.school_events {
+        if let Some((_, lessons)) = featured.filter(|(day, _)| *day == event.date)
+            && let Some(index) = event_lesson(event, lessons)
+        {
+            annotations[index].push(event.title.as_str());
+        } else if event.date > today
+            || (event.date == today
+                && event
+                    .start
+                    .map_or(!after_switch, |time| time >= inputs.now.time()))
+        {
+            upcoming.push(event);
         }
-        None => kid.empty = Some(pl::NO_LESSONS),
     }
-    kid.summary = summary;
+
+    if let Some((day, lessons)) = featured {
+        kid.featured = Some(Featured {
+            title: day_title(&pl::day_short(day, today), lessons),
+            lessons: lessons
+                .iter()
+                .zip(annotations)
+                .map(|(lesson, events)| LessonLine {
+                    time: pl::hm(lesson.start),
+                    subject: lesson.subject.clone(),
+                    cancelled: lesson.cancelled,
+                    flag: lesson.flag.as_deref().and_then(pl::lesson_flag),
+                    events: (!events.is_empty()).then(|| events.join(" / ")),
+                })
+                .collect(),
+        });
+    } else {
+        kid.empty = Some(pl::NO_LESSONS);
+    }
+    kid.compact_lessons = !upcoming.is_empty()
+        || kid
+            .featured
+            .as_ref()
+            .is_some_and(|day| day.lessons.iter().any(|lesson| lesson.events.is_some()));
+    let mut remaining = CALENDAR_PX.saturating_sub(featured_timetable_height(&kid));
+    if let Some((section, height)) = school_events_section(upcoming, today, remaining) {
+        kid.school_events = Some(section);
+        remaining -= height;
+    }
+    kid.summary = summary.and_then(|mut day| {
+        let space_for_subjects = remaining.checked_sub(SUMMARY_PX)?;
+        day.subject_line_limit = space_for_subjects / NOTE_PX;
+        (day.subjects.is_none() || day.subject_line_limit > 0).then_some(day)
+    });
     kid
+}
+
+fn featured_timetable_height(kid: &KidCol) -> u32 {
+    let row_height = if kid.compact_lessons {
+        COMPACT_LESSON_PX
+    } else {
+        LESSON_PX
+    };
+    let lessons = kid.featured.as_ref().map_or(0, |day| {
+        FOCUS_PX
+            + day
+                .lessons
+                .iter()
+                .map(|lesson| row_height + LESSON_EVENT_PX * u32::from(lesson.events.is_some()))
+                .sum::<u32>()
+    });
+    let notes = u32::from(kid.note.is_some()) + u32::from(kid.school_calendar_note.is_some());
+    lessons + NOTE_PX * notes + SUMMARY_PX * u32::from(kid.empty.is_some())
+}
+
+fn event_lesson(event: &SchoolEvent, lessons: &[Lesson]) -> Option<usize> {
+    let title = event.title.to_lowercase();
+    if ["zebran", "wywiad", "spotkan", "konsultac", "dzień otwarty"]
+        .iter()
+        .any(|prefix| title.starts_with(prefix))
+        || (event.lesson_number.is_none() && event.subject.is_none())
+    {
+        return None;
+    }
+
+    let normalize = |subject: &str| {
+        subject
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let subject = event.subject.as_deref().map(normalize);
+    let has_number = event.lesson_number.is_some()
+        && lessons
+            .iter()
+            .any(|lesson| lesson.number == event.lesson_number);
+    let mut candidates = lessons.iter().enumerate().filter(|(_, lesson)| {
+        !lesson.cancelled
+            && event.lesson_number.is_none_or(|n| {
+                lesson.number == Some(n)
+                    || (!has_number
+                        && lesson.number.is_none()
+                        && subject.is_some()
+                        && event.start.is_some())
+            })
+            && subject
+                .as_ref()
+                .is_none_or(|s| normalize(&lesson.subject) == *s)
+            && event
+                .start
+                .is_none_or(|t| lesson.start <= t && t < lesson.end)
+    });
+    let (index, _) = candidates.next()?;
+    candidates.next().is_none().then_some(index)
+}
+
+fn school_events_section(
+    mut events: Vec<&SchoolEvent>,
+    today: NaiveDate,
+    remaining: u32,
+) -> Option<(SchoolEvents, u32)> {
+    if events.is_empty() {
+        return None;
+    }
+    events.sort_by_key(|event| (event.date, event.start));
+    let available = remaining.checked_sub(SCHOOL_SECTION_PX)?;
+    let all_fit = events.len() as u32 * SCHOOL_EVENT_PX <= available;
+    let visible = if all_fit {
+        events.len()
+    } else if available >= SCHOOL_MORE_PX {
+        ((available - SCHOOL_MORE_PX) / SCHOOL_EVENT_PX) as usize
+    } else {
+        return None;
+    };
+    let more = (!all_fit).then(|| pl::more(events.len() - visible));
+    let height = SCHOOL_SECTION_PX
+        + SCHOOL_EVENT_PX * visible as u32
+        + SCHOOL_MORE_PX * u32::from(more.is_some());
+    let lines = events
+        .into_iter()
+        .take(visible)
+        .map(|event| {
+            let mut when = pl::day_label(event.date, today);
+            if let Some(time) = event.start {
+                when.push(' ');
+                when.push_str(&pl::hm(time));
+            }
+            let title = match &event.subject {
+                Some(subject) => format!("{} · {subject}", event.title),
+                None => event.title.clone(),
+            };
+            SchoolEventLine { when, title }
+        })
+        .collect();
+    Some((
+        SchoolEvents {
+            heading: pl::SCHOOL_EVENTS_HEADING,
+            lines,
+            more,
+        },
+        height,
+    ))
 }
 
 /// "<day> · <first start>–<last end>", cancelled lessons included.
@@ -586,6 +765,8 @@ mod tests {
     fn kid_tt(days: &[(NaiveDate, Vec<Lesson>)]) -> Stamped<Timetable> {
         stamped(
             Timetable {
+                school_events: vec![],
+                school_calendar_failed: false,
                 weeks: vec![],
                 days: days.iter().cloned().collect(),
             },
@@ -616,6 +797,198 @@ mod tests {
             (date(2026, 11, 27), vec![lesson(8, 0, "Muzyka")]),
             (date(2026, 11, 30), vec![lesson(9, 0, "Plastyka")]),
         ])
+    }
+
+    #[test]
+    fn school_events_follow_the_featured_lesson_and_keep_meetings_separate() {
+        use crate::sources::librus::school_calendar::SchoolEvent;
+
+        let mut tt = standard_tt();
+        let day = date(2026, 11, 25);
+        let event = |date, title: &str, subject: Option<&str>, start| SchoolEvent {
+            id: None,
+            date,
+            title: title.into(),
+            subject: subject.map(str::to_owned),
+            lesson_number: None,
+            start,
+        };
+        tt.data.school_events = vec![
+            event(day, "Sprawdzian", Some("matematyka"), None),
+            event(day, "Zebranie z rodzicami", None, Some(time(17, 0))),
+            event(day, "Wieczorne zebranie", None, Some(time(20, 0))),
+            event(day, "Egzamin", Some("Nie ma takiej lekcji"), None),
+            event(date(2026, 11, 26), "Kartkówka", Some("Chemia"), None),
+            event(date(2026, 11, 24), "Wczorajsze spotkanie", None, None),
+        ];
+
+        let morning = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+        let featured = morning.featured.unwrap();
+        assert_eq!(featured.lessons[0].events.as_deref(), Some("Sprawdzian"));
+        assert_eq!(featured.lessons[1].events, None);
+        let section = morning.school_events.unwrap();
+        assert!(
+            section
+                .lines
+                .iter()
+                .any(|line| line.title == "Zebranie z rodzicami" && line.when == "Dziś 17:00")
+        );
+        assert!(
+            section
+                .lines
+                .iter()
+                .any(|line| line.title.contains("Egzamin"))
+        );
+        assert!(
+            section
+                .lines
+                .iter()
+                .any(|line| line.title.contains("Kartkówka"))
+        );
+        assert!(
+            section.lines.iter().all(
+                |line| !line.title.contains("Sprawdzian") && !line.title.contains("Wczorajsze")
+            )
+        );
+
+        let evening = build_one(warsaw(2026, 11, 25, 19, 0), &tt);
+        let featured = evening.featured.unwrap();
+        assert_eq!(featured.lessons[1].events.as_deref(), Some("Kartkówka"));
+        let lines = evening.school_events.unwrap().lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].title, "Wieczorne zebranie");
+    }
+
+    #[test]
+    fn secondary_subjects_wrap_into_the_remaining_space() {
+        let day = date(2026, 11, 25);
+        for (lesson_count, expected) in [(9, Some(5)), (11, Some(1)), (12, None)] {
+            let tt = kid_tt(&[
+                (
+                    day,
+                    (0..lesson_count)
+                        .map(|h| lesson(7 + h, 0, "Muzyka"))
+                        .collect(),
+                ),
+                (day.succ_opt().unwrap(), vec![lesson(8, 0, "Fizyka")]),
+            ]);
+            let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+            assert_eq!(kid.summary.map(|s| s.subject_line_limit), expected);
+        }
+    }
+
+    #[test]
+    fn school_events_and_stale_notes_take_priority_over_a_second_day() {
+        let day = date(2026, 11, 25);
+        let mut tt = kid_tt(&[
+            (day, (8..17).map(|h| lesson(h, 0, "Matematyka")).collect()),
+            (day.succ_opt().unwrap(), vec![lesson(8, 0, "Fizyka")]),
+        ]);
+        tt.fetched_at -= Duration::days(2);
+        tt.data.school_calendar_failed = true;
+        tt.data.school_events = (0..10)
+            .map(|n| SchoolEvent {
+                id: None,
+                date: day,
+                title: format!("Zebranie {n}"),
+                subject: None,
+                lesson_number: None,
+                start: None,
+            })
+            .collect();
+        let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+        assert!(kid.summary.is_none());
+        assert!(kid.note.is_some() && kid.school_calendar_note.is_some());
+        let section = kid.school_events.unwrap();
+        assert_eq!(section.lines.len(), 3);
+        assert_eq!(section.more.as_deref(), Some("+7 więcej"));
+    }
+
+    #[test]
+    fn inline_assessments_count_against_the_secondary_day_in_morning_and_evening() {
+        let day = date(2026, 11, 25);
+        let tomorrow = day.succ_opt().unwrap();
+        let full_day: Vec<_> = (7..18).map(|h| lesson(h, 0, "Matematyka")).collect();
+        let mut tt = kid_tt(&[(day, full_day.clone()), (tomorrow, full_day)]);
+        tt.fetched_at -= Duration::days(2);
+        for (now, featured, label) in [
+            (warsaw(2026, 11, 25, 6, 0), day, "Dziś"),
+            (warsaw(2026, 11, 25, 19, 0), tomorrow, "Jutro"),
+        ] {
+            tt.data.school_events = (7..12)
+                .map(|hour| SchoolEvent {
+                    id: None,
+                    date: featured,
+                    title: "Sprawdzian".into(),
+                    subject: Some("Matematyka".into()),
+                    lesson_number: None,
+                    start: Some(time(hour, 0)),
+                })
+                .collect();
+            let kid = build_one(now, &tt);
+            assert!(kid.note.is_some());
+            assert!(kid.school_events.is_none());
+            assert!(kid.summary.is_none());
+            let featured = kid.featured.unwrap();
+            assert!(featured.title.starts_with(label));
+            assert_eq!(featured.lessons.len(), 11);
+            assert_eq!(
+                featured
+                    .lessons
+                    .iter()
+                    .filter(|l| l.events.is_some())
+                    .count(),
+                5
+            );
+        }
+    }
+
+    #[test]
+    fn school_events_use_lesson_numbers_and_leave_ambiguous_matches_separate() {
+        use crate::sources::librus::school_calendar::SchoolEvent;
+
+        let day = date(2026, 11, 25);
+        let mut first = lesson(8, 0, "Matematyka");
+        first.number = Some(1);
+        let mut second = lesson(8, 55, "Matematyka");
+        second.number = Some(2);
+        let unnumbered = lesson(10, 0, "Matematyka");
+        let mut tt = kid_tt(&[(day, vec![first, second, unnumbered])]);
+        let event = |title: &str, lesson_number| SchoolEvent {
+            id: None,
+            date: day,
+            title: title.into(),
+            subject: Some("Matematyka".into()),
+            lesson_number,
+            start: None,
+        };
+        tt.data.school_events = vec![
+            event("Egzamin", Some(2)),
+            event("Sprawdzian", None),
+            event("Konsultacje", Some(1)),
+            SchoolEvent {
+                start: Some(time(10, 0)),
+                ..event("Kartkówka", Some(3))
+            },
+        ];
+        let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+        let featured = kid.featured.unwrap();
+        assert_eq!(featured.lessons[0].events, None);
+        assert_eq!(featured.lessons[1].events.as_deref(), Some("Egzamin"));
+        assert_eq!(featured.lessons[2].events.as_deref(), Some("Kartkówka"));
+        let section = kid.school_events.unwrap();
+        assert!(
+            section
+                .lines
+                .iter()
+                .any(|line| line.title.contains("Sprawdzian"))
+        );
+        assert!(
+            section
+                .lines
+                .iter()
+                .any(|line| line.title.contains("Konsultacje"))
+        );
     }
 
     #[test]

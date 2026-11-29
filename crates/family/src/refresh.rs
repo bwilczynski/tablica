@@ -1,6 +1,6 @@
 //! One-shot refreshes of the family dashboard's sources.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Days, Utc};
 use chrono_tz::Tz;
 use tracing::{info, warn};
 
@@ -8,7 +8,7 @@ use crate::config::KidConfig;
 use crate::sources::SourceError;
 use crate::sources::calendar::{self, FetchOutcome, IcsSnapshot};
 use crate::sources::librus::timetable::{self, Timetable};
-use crate::sources::librus::{LibrusClient, LibrusUrls};
+use crate::sources::librus::{LibrusClient, LibrusUrls, school_calendar};
 use crate::sources::weather::{self, Weather};
 use tablica_core::cache::SourceCache;
 
@@ -103,21 +103,38 @@ pub async fn refresh_weather_once(
     }
 }
 
-/// Logs in as one kid (fresh cookie jar) and fetches two timetable weeks.
+/// Fetches two timetable weeks and their school events in one Librus session.
 pub async fn refresh_timetable_once(
     urls: &LibrusUrls,
     kid: &KidConfig,
     cache: &SourceCache<Timetable>,
-    now: DateTime<Utc>,
+    now: DateTime<Tz>,
 ) -> Result<(), SourceError> {
     let client = LibrusClient::new(urls.clone());
     match timetable::fetch_two_weeks(&client, &kid.librus_login, &kid.librus_password).await {
-        Ok(t) => {
-            stored("timetable", cache.put(t, now));
+        Ok(mut t) => {
+            let first = t.weeks[0].max(now.date_naive());
+            let last = t.weeks[1] + Days::new(6);
+            let previous = cache.get().map_or_else(Vec::new, |c| c.data.school_events);
+            match school_calendar::fetch(&client, first, last, &previous).await {
+                Ok((events, details_failed)) => {
+                    t.school_events = events;
+                    t.school_calendar_failed = details_failed;
+                }
+                Err(err) => {
+                    warn!("Librus calendar refresh failed: {}", describe(&err));
+                    t.school_calendar_failed = true;
+                    t.school_events = previous
+                        .into_iter()
+                        .filter(|event| (first..=last).contains(&event.date))
+                        .collect();
+                }
+            }
+            stored("timetable", cache.put(t, now.to_utc()));
             info!("timetable refreshed");
             Ok(())
         }
-        Err(e) => Err(fail("timetable", cache, e, now)),
+        Err(e) => Err(fail("timetable", cache, e, now.to_utc())),
     }
 }
 
@@ -291,7 +308,7 @@ mod tests {
             librus_login: "login".into(),
             librus_password: "password".into(),
         };
-        let err = refresh_timetable_once(&h.urls(), &kid, &cache, at(9))
+        let err = refresh_timetable_once(&h.urls(), &kid, &cache, at(9).with_timezone(&WARSAW))
             .await
             .unwrap_err();
         (err, cache)

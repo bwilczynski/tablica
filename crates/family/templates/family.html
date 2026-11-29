@@ -24,7 +24,15 @@
   .loc { color: #555; font-size: 13px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .more { font-weight: 700; font-size: 14px; line-height: 19px; margin-top: 6px; padding-left: 6px; }
   .focus { background: #aaa; color: #000; padding: 3px 6px; margin: 4px 0; font-weight: 700; }
-  .row { display: flex; align-items: center; border-bottom: 1px solid #000; padding: 3px 4px; }
+  .row { border-bottom: 1px solid #000; padding: 3px 4px; }
+  .compact-lessons .row { padding: 1px 4px; }
+  .lesson-main { display: flex; align-items: center; }
+  .lesson-event { margin-left: 44px; }
+  .school-event { padding: 0 4px; font-size: 13px; height: 20px; line-height: 20px; flex-shrink: 0; }
+  .school-event .t { font-size: 12px; }
+  .school-heading { margin-top: 6px; }
+  .school-more { margin-top: 0; line-height: 15px; font-size: 12px; }
+  .kid .day, .kid-note, .school-heading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
   .hr { width: 44px; font-size: 12px; flex-shrink: 0; padding-top: 2px; }
   .subj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .x { text-decoration: line-through; }
@@ -64,20 +72,31 @@
       {% if calendar.note %}<div class="small">{{ calendar.note }}</div>{% endif %}
     </div>
     {% for kid in kids %}
-    <div class="col vr" style="width: {{ 520 // (kids | length) }}px;">
+    <div class="col vr kid{% if kid.compact_lessons %} compact-lessons{% endif %}" style="width: {{ 520 // (kids | length) }}px;">
       <div class="h4">{{ kid.label }}</div>
       {% if kid.featured %}
       <div class="focus">{{ kid.featured.title }}</div>
       {% for l in kid.featured.lessons %}
-      <div class="row"><div class="hr">{{ l.time }}</div><div class="subj{% if l.cancelled %} x{% endif %}">{{ l.subject }}</div>{% if l.flag %}<div class="tag">{{ l.flag }}</div>{% endif %}</div>
+      <div class="row">
+        <div class="lesson-main"><div class="hr">{{ l.time }}</div><div class="subj{% if l.cancelled %} x{% endif %}">{{ l.subject }}</div>{% if l.flag %}<div class="tag">{{ l.flag }}</div>{% endif %}</div>
+        {% if l.events %}<div class="loc lesson-event">{{ l.events }}</div>{% endif %}
+      </div>
       {% endfor %}
+      {% endif %}
+      {% if kid.empty %}<div class="day">{{ kid.empty }}</div>{% endif %}
+      {% if kid.note %}<div class="small kid-note">{{ kid.note }}</div>{% endif %}
+      {% if kid.school_calendar_note %}<div class="small kid-note">{{ kid.school_calendar_note }}</div>{% endif %}
+      {% if kid.school_events %}
+      <div class="h4 school-heading">{{ kid.school_events.heading }}</div>
+      {% for ev in kid.school_events.lines %}
+      <div class="school-event evr"><div class="ttl">{{ ev.title }}</div><div class="t">{{ ev.when }}</div></div>
+      {% endfor %}
+      {% if kid.school_events.more %}<div class="more school-more">{{ kid.school_events.more }}</div>{% endif %}
       {% endif %}
       {% if kid.summary %}
       <div class="day">{{ kid.summary.title }}</div>
-      {% if kid.summary.subjects %}<div class="small">{{ kid.summary.subjects }}</div>{% endif %}
+      {% if kid.summary.subjects %}<div class="small" style="line-height: 15px; line-clamp: {{ kid.summary.subject_line_limit }}; overflow: hidden; flex-shrink: 0;">{{ kid.summary.subjects }}</div>{% endif %}
       {% endif %}
-      {% if kid.empty %}<div class="day">{{ kid.empty }}</div>{% endif %}
-      {% if kid.note %}<div class="small">{{ kid.note }}</div>{% endif %}
     </div>
     {% endfor %}
   </div>

@@ -99,6 +99,7 @@ pub fn config(kids: usize) -> FamilyConfig {
 pub fn lesson(h: u32, m: u32, subject: &str) -> Lesson {
     let start = time(h, m);
     Lesson {
+        number: None,
         start,
         end: start + Duration::minutes(45),
         subject: subject.into(),
@@ -220,6 +221,8 @@ pub fn sample_inputs(now: DateTime<Tz>) -> Sample {
     ]);
 
     let mut kid1 = Timetable {
+        school_events: vec![],
+        school_calendar_failed: false,
         weeks: vec![],
         days: Default::default(),
     };
@@ -251,6 +254,8 @@ pub fn sample_inputs(now: DateTime<Tz>) -> Sample {
     );
 
     let mut kid2 = Timetable {
+        school_events: vec![],
+        school_calendar_failed: false,
         weeks: vec![],
         days: Default::default(),
     };
@@ -334,6 +339,8 @@ pub fn worst_case_inputs(now: DateTime<Tz>) -> Sample {
         "Plastyka",
     ];
     let mut tt = Timetable {
+        school_events: vec![],
+        school_calendar_failed: false,
         weeks: vec![],
         days: Default::default(),
     };

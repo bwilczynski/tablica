@@ -163,7 +163,7 @@ impl Dashboard for FamilyDashboard {
                             &this.endpoints.librus,
                             &this.cfg.kids[index],
                             &this.caches.timetables[index],
-                            Utc::now(),
+                            Utc::now().with_timezone(&tz),
                         )
                         .await;
                         to_outcome(&r)

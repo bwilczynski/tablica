@@ -183,6 +183,7 @@ mod tests {
 
     fn lesson(start: NaiveTime, end: NaiveTime) -> Lesson {
         Lesson {
+            number: None,
             start,
             end,
             subject: "x".into(),
@@ -200,6 +201,8 @@ mod tests {
             days.insert(date, vec![lesson(start, t(9, 0)), lesson(t(9, 0), end)]);
         }
         Timetable {
+            school_events: vec![],
+            school_calendar_failed: false,
             weeks: weeks.to_vec(),
             days,
         }
