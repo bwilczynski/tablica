@@ -1,5 +1,8 @@
 //! Homelab dashboard (placeholder until the dashboard exists).
 
+pub mod config;
+mod text;
+
 use serde::Serialize;
 
 use std::sync::Arc;
@@ -18,8 +21,12 @@ use tablica_core::dashboard::{
 /// What the placeholder template shows.
 const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 
-/// Homelab takes no config; any `[homelab]` keys are ignored.
-pub struct ParsedHomelab;
+/// The parsed `[homelab]` section; `None` keeps the placeholder.
+pub struct ParsedHomelab {
+    // Not read until the real dashboard replaces the placeholder.
+    #[allow(dead_code)]
+    config: Option<config::HomelabConfig>,
+}
 
 impl ParsedDashboard for ParsedHomelab {
     fn prepare(self: Box<Self>, _ctx: &PrepareContext) -> anyhow::Result<Arc<dyn Dashboard>> {
@@ -67,8 +74,9 @@ pub fn entry() -> DashboardEntry {
     }
 }
 
-fn parse(_section: Option<&toml::Value>, _secrets: &Secrets) -> ParseResult {
-    Ok(Some(Box::new(ParsedHomelab)))
+fn parse(section: Option<&toml::Value>, secrets: &Secrets) -> ParseResult {
+    let config = config::parse_config(section, secrets)?;
+    Ok(Some(Box::new(ParsedHomelab { config })))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

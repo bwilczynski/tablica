@@ -3577,9 +3577,12 @@ dependencies = [
  "serde",
  "serde_json",
  "tablica-core",
+ "tablica-weather",
+ "tempfile",
  "tokio",
  "tokio-util",
  "toml",
+ "tracing",
 ]
 
 [[package]]
