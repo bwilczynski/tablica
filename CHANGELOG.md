@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10](https://github.com/bwilczynski/tablica/compare/v0.1.9...v0.1.10) (2026-11-29)
+
+
+### Added
+
+* show Librus calendar events in the family timetable ([a6bf3d8](https://github.com/bwilczynski/tablica/commit/a6bf3d8511ea5020ac00790f2f341d8bccd5e48f))
+
+
+### Fixed
+
+* stabilize the Homelab temperature layout ([a07d5bd](https://github.com/bwilczynski/tablica/commit/a07d5bd71c434f33b111dd3281f64d556452f756))
+
 ## [0.1.9](https://github.com/bwilczynski/tablica/compare/v0.1.8...v0.1.9) (2026-11-29)
 
 
