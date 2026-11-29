@@ -2,6 +2,9 @@
 
 pub mod config;
 mod text;
+pub mod twydo;
+
+pub use twydo::client::pair as twydo_pair;
 
 use serde::Serialize;
 
