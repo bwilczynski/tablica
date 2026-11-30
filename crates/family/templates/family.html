@@ -24,12 +24,19 @@
   .loc { color: #555; font-size: 13px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .more { font-weight: 700; font-size: 14px; line-height: 19px; margin-top: 6px; padding-left: 6px; }
   .focus { background: #aaa; color: #000; padding: 3px 6px; margin: 4px 0; font-weight: 700; }
-  .row { border-bottom: 1px solid #000; padding: 3px 4px; }
-  .compact-lessons .row { padding: 1px 4px; }
+  /* Lesson and day-event rows grow into the column's spare height, up to 20px
+     each, which shrinks the gap at the bottom on a short day until the rows
+     reach that cap. A zero flex-basis shares the space so the rows even out at
+     one height. The view's height budget uses the unstretched heights, so
+     growth only ever takes space nothing else needs. */
+  .row { border-bottom: 1px solid #000; padding: 3px 4px; flex: 1 0 0; max-height: 46px; display: flex; flex-direction: column; justify-content: center; }
+  .compact-lessons .row { padding: 1px 4px; max-height: 42px; }
+  .row.with-event { max-height: 62px; }
+  .compact-lessons .row.with-event { max-height: 58px; }
   .lesson-main { display: flex; align-items: center; }
   .lesson-event { margin-left: 44px; }
   .sep { border-top: 2px solid #000; margin-top: -1px; flex-shrink: 0; }
-  .sev { display: flex; align-items: center; height: 22px; padding: 2px 4px; font-size: 13px; line-height: 17px; border-bottom: 1px solid #000; flex-shrink: 0; }
+  .sev { display: flex; align-items: center; flex: 1 0 0; min-height: 22px; max-height: 42px; padding: 2px 4px; font-size: 13px; line-height: 17px; border-bottom: 1px solid #000; }
   .sev .hr { padding-top: 0; }
   .day-events-more { margin-top: 0; line-height: 15px; font-size: 12px; flex-shrink: 0; }
   .summary-events { font-weight: 700; line-height: 15px; overflow: hidden; flex-shrink: 0; }
@@ -78,7 +85,7 @@
       {% if kid.featured %}
       <div class="focus">{{ kid.featured.title }}</div>
       {% for l in kid.featured.lessons %}
-      <div class="row">
+      <div class="row{% if l.events %} with-event{% endif %}">
         <div class="lesson-main"><div class="hr">{{ l.time }}</div><div class="subj{% if l.cancelled %} x{% endif %}">{{ l.subject }}</div>{% if l.flag %}<div class="tag">{{ l.flag }}</div>{% endif %}</div>
         {% if l.events %}<div class="loc lesson-event">{{ l.events }}</div>{% endif %}
       </div>
