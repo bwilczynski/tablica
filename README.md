@@ -113,7 +113,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: tasks on the left, large weather, a forecast and one row per homelab area on the right">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: tasks on the left, with overdue and today in larger rows above tomorrow and Tuesday and one task done today struck through, large weather, a forecast and one row per homelab area on the right">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
