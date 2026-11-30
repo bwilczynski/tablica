@@ -91,6 +91,17 @@ fn secondary_subject_lines_respect_the_rendered_limit() {
 }
 
 #[test]
+fn day_events_overflow_render_fits_size_limit() {
+    let view = day_events_overflow_view();
+    assert!(view.kids[0].featured.as_ref().unwrap().more.is_some());
+    let png = renderer(TemplateSource::Embedded)
+        .render("family", &family_view(view), BitDepth::Two)
+        .unwrap();
+    assert_eq!((dims(&png).0, dims(&png).1), (800, 480));
+    assert!(png.len() <= MAX_PNG_BYTES, "{} bytes", png.len());
+}
+
+#[test]
 fn embedded_and_dir_templates_match() {
     let embedded = renderer(TemplateSource::Embedded);
     let dir = renderer(TemplateSource::Dir(templates_dir()));
@@ -114,6 +125,16 @@ fn write_previews() {
         (
             "family-school-events-2bit",
             school_events_view(),
+            BitDepth::Two,
+        ),
+        (
+            "family-day-events-overflow-2bit",
+            day_events_overflow_view(),
+            BitDepth::Two,
+        ),
+        (
+            "family-summary-events-2bit",
+            summary_events_view(),
             BitDepth::Two,
         ),
     ];
@@ -145,14 +166,32 @@ fn family_preview(hour: u32) -> FamilyView {
             start: None,
         },
     ];
-    sample.timetables[1].as_mut().unwrap().data.school_events = vec![SchoolEvent {
-        id: None,
-        date: date(2026, 11, 27),
-        title: "Zebranie z rodzicami".into(),
-        subject: None,
-        lesson_number: None,
-        start: Some(time(17, 0)),
-    }];
+    sample.timetables[1].as_mut().unwrap().data.school_events = vec![
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 25),
+            title: "Zebranie z rodzicami".into(),
+            subject: None,
+            lesson_number: None,
+            start: Some(time(17, 0)),
+        },
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 26),
+            title: "Wyjście do teatru".into(),
+            subject: None,
+            lesson_number: None,
+            start: None,
+        },
+        SchoolEvent {
+            id: None,
+            date: date(2026, 11, 27),
+            title: "Dzień otwarty".into(),
+            subject: None,
+            lesson_number: None,
+            start: Some(time(11, 0)),
+        },
+    ];
     crate::view::build(&sample.inputs(now))
 }
 
@@ -187,7 +226,7 @@ fn school_events_view() -> FamilyView {
         },
         SchoolEvent {
             id: None,
-            date: date(2026, 11, 28),
+            date: date(2026, 11, 26),
             title: "Dzień otwarty".into(),
             subject: None,
             lesson_number: None,
@@ -215,4 +254,51 @@ fn dir_reload_after_editing_included_svg() {
     .unwrap();
     let after = r.render("family", &view, BitDepth::Two).unwrap();
     assert_ne!(before, after);
+}
+
+/// A full first day whose unmatched events overflow into "+N więcej".
+fn day_events_overflow_view() -> FamilyView {
+    let now = warsaw(2026, 11, 25, 7, 0);
+    let mut sample = worst_case_inputs(now);
+    let tt = sample.timetables[0].as_mut().unwrap();
+    tt.fetched_at -= chrono::Duration::days(2);
+    tt.data.school_calendar_failed = true;
+    tt.data.school_events = (1..=10)
+        .map(|n| SchoolEvent {
+            id: None,
+            date: date(2026, 11, 25),
+            title: format!("Zebranie klasowe {n}"),
+            subject: None,
+            lesson_number: None,
+            start: Some(time(16, n)),
+        })
+        .collect();
+    crate::view::build(&sample.inputs(now))
+}
+
+/// A next school day with more events than its two-line summary line holds.
+fn summary_events_view() -> FamilyView {
+    let now = warsaw(2026, 11, 25, 7, 0);
+    let mut sample = sample_inputs(now);
+    sample.timetables[0].as_mut().unwrap().data.school_events = [
+        ("Kartkówka · Budowa atomu", Some("Chemia"), None),
+        ("Sprawdzian · Mechanika", Some("Fizyka"), None),
+        (
+            "Wycieczka do Centrum Nauki Kopernik",
+            None,
+            Some(time(12, 0)),
+        ),
+        ("Zebranie z rodzicami", None, Some(time(17, 0))),
+    ]
+    .into_iter()
+    .map(|(title, subject, start)| SchoolEvent {
+        id: None,
+        date: date(2026, 11, 26),
+        title: title.into(),
+        subject: subject.map(str::to_owned),
+        lesson_number: None,
+        start,
+    })
+    .collect();
+    crate::view::build(&sample.inputs(now))
 }
