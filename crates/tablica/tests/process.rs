@@ -165,17 +165,10 @@ async fn trace_logging_never_shows_the_bearer_or_task_titles() {
         "kind": "Task", "due": null, "completed": false,
     });
     let today = "2026-11-29";
-    let views = Conn::Views(HashMap::from([
-        (
-            "next_3_days",
-            fake::view(1, today, json!([{ "group": "today", "rows": [row] }])),
-        ),
-        (
-            "today",
-            fake::view(1, today, json!([{ "group": "today", "rows": [row] }])),
-        ),
-        ("done", fake::view(1, today, json!([]))),
-    ]));
+    let views = Conn::Views(HashMap::from([(
+        "dashboard",
+        fake::view(1, today, json!([{ "group": "today", "rows": [row] }])),
+    )]));
     let (url, rec) = fake::start(Script(vec![views])).await;
 
     let dir = tempfile::tempdir().unwrap();
@@ -189,7 +182,7 @@ async fn trace_logging_never_shows_the_bearer_or_task_titles() {
     );
 
     let polled = wait_for(Duration::from_secs(20), || {
-        rec.lock().unwrap().requests.len() >= 3
+        !rec.lock().unwrap().requests.is_empty()
     })
     .await;
     // Let the replies arrive and the snapshot be stored and logged.
