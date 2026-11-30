@@ -134,6 +134,11 @@ family dashboard.
 
 ### Left column: tasks (about 450 px)
 
+> **Superseded in part.** The task column's layout (a roomy top half for Zaległe and Dziś,
+> two-line titles, the empty-Dziś mug, the `Wkrótce` fallback) and its data source (Twydo's
+> `dashboard` view) are now described in
+> [2026-11-30-homelab-task-list-design.md](2026-11-30-homelab-task-list-design.md).
+
 - **Date** at the top in large type: `Niedziela, 29 listopada`.
 - **Sections**, in this order:
   1. **Zaległe**: the `today` view's `overdue` section. That is Twydo's Today-eligible
