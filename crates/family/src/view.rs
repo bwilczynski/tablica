@@ -27,8 +27,8 @@ const MORE_PX: u32 = 25;
 const SECTION_PX: u32 = 38;
 /// `.cday`: 22px band plus 6px top margin.
 const DAY_PX: u32 = 28;
-/// `.ev` and `.none`: 19px line plus 4px top margin.
-const EVENT_PX: u32 = 23;
+/// `.ev` and `.none`: 24px line plus 4px top margin.
+const EVENT_PX: u32 = 28;
 /// `.loc`: 16px second line.
 const LOCATION_PX: u32 = 16;
 // The kid column shares the same height below its heading as the calendar.
@@ -316,7 +316,7 @@ fn build_calendar(inputs: &FamilyInputs, today: NaiveDate) -> CalendarCol {
     // An empty week only says so when there is room left after the events.
     if week_entries.is_empty() && total + SECTION_PX + EVENT_PX <= room {
         col.week = Some(WeekSection {
-            heading: pl::WEEK_HEADING,
+            heading: pl::NEXT_DAYS_HEADING,
             days: vec![],
             empty: Some(pl::NO_EVENTS),
         });
@@ -348,7 +348,7 @@ fn build_calendar(inputs: &FamilyInputs, today: NaiveDate) -> CalendarCol {
             }),
             Row::Week(e) => {
                 let week = col.week.get_or_insert_with(|| WeekSection {
-                    heading: pl::WEEK_HEADING,
+                    heading: pl::NEXT_DAYS_HEADING,
                     days: vec![],
                     empty: None,
                 });
@@ -1378,7 +1378,7 @@ mod tests {
         assert_eq!(c.featured, vec![line("16:30–17:30", "Trwa", Some("Dom"))]);
         assert_eq!(c.featured_empty, None);
         let week = c.week.unwrap();
-        assert_eq!(week.heading, "TEN TYDZIEŃ");
+        assert_eq!(week.heading, "NASTĘPNE DNI");
         assert_eq!(week.empty, None);
         assert_eq!(week.days.len(), 1);
         assert_eq!(week.days[0].label, "Jutro");
@@ -1557,44 +1557,44 @@ mod tests {
     #[test]
     fn week_overflow_collapses_to_more_line() {
         let now = warsaw(2026, 11, 25, 7, 0);
-        // "Brak wydarzeń" today (23px), week heading (38px) and day band (28px),
-        // then 23px rows: 12 rows take 365px and fit the 370px column.
-        let c = cal_view(now, &hourly_events(26, 12, Some("Hala")), 7);
-        assert_eq!((shown(&c), c.more), (12, None));
+        // "Brak wydarzeń" today (28px), week heading (38px) and day band (28px),
+        // then 28px rows: 9 rows take 346px and fit the 370px column.
+        let c = cal_view(now, &hourly_events(26, 9, Some("Hala")), 7);
+        assert_eq!((shown(&c), c.more), (9, None));
         // The 15px stale note leaves 355px; reserving 25px for "+N więcej" leaves
-        // a 330px budget, which fits 10.
-        let stale = cal_view_fetched(now, &hourly_events(26, 12, None), 7, Duration::hours(3));
+        // a 330px budget: of 10 rows (374px), 8 fit.
+        let stale = cal_view_fetched(now, &hourly_events(26, 10, None), 7, Duration::hours(3));
         assert!(stale.note.is_some());
-        assert_eq!(shown(&stale), 10);
+        assert_eq!(shown(&stale), 8);
         assert_eq!(stale.more.as_deref(), Some("+2 więcej"));
-        // 13 rows (388px) overflow: 11 fit the 345px budget.
-        let c = cal_view(now, &hourly_events(26, 13, None), 7);
-        assert_eq!(shown(&c), 11);
+        // 10 rows (374px) overflow: 8 fit the 345px budget.
+        let c = cal_view(now, &hourly_events(26, 10, None), 7);
+        assert_eq!(shown(&c), 8);
         assert_eq!(c.more.as_deref(), Some("+2 więcej"));
     }
 
     #[test]
     fn featured_rows_with_locations_take_room_first() {
         let now = warsaw(2026, 11, 25, 7, 0);
-        // Located rows are 39px. 7 (273px) plus the empty week (61px) fit.
+        // Located rows are 44px. 6 (264px) plus the empty week (66px) fit.
+        let c = cal_view(now, &hourly_events(25, 6, Some("Hala")), 7);
+        assert_eq!((shown(&c), c.more), (6, None));
+        assert!(c.week.is_some());
+        // 7 (308px) leave no room for the empty week, which is dropped silently.
         let c = cal_view(now, &hourly_events(25, 7, Some("Hala")), 7);
         assert_eq!((shown(&c), c.more), (7, None));
-        assert!(c.week.is_some());
-        // 8 (312px) leave no room for the empty week, which is dropped silently.
+        assert!(c.week.is_none());
+        // 8 (352px) still fit; the empty week has no room and must not push
+        // an event into "+N więcej".
         let c = cal_view(now, &hourly_events(25, 8, Some("Hala")), 7);
         assert_eq!((shown(&c), c.more), (8, None));
         assert!(c.week.is_none());
-        // 9 (351px) still fit; the empty week has no room and must not push
-        // an event into "+N więcej".
+        // 9 (396px) overflow the 345px budget: 7 fit.
         let c = cal_view(now, &hourly_events(25, 9, Some("Hala")), 7);
-        assert_eq!((shown(&c), c.more), (9, None));
-        assert!(c.week.is_none());
-        // 10 (390px) overflow the 345px budget: 8 fit.
-        let c = cal_view(now, &hourly_events(25, 10, Some("Hala")), 7);
-        assert_eq!(shown(&c), 8);
+        assert_eq!(shown(&c), 7);
         assert_eq!(c.more.as_deref(), Some("+2 więcej"));
         // A week event that no longer fits is counted as hidden.
-        let mut events = hourly_events(25, 8, Some("Hala"));
+        let mut events = hourly_events(25, 7, Some("Hala"));
         events.push(vevent(
             99,
             "Jutro",
@@ -1603,7 +1603,7 @@ mod tests {
             false,
         ));
         let c = cal_view(now, &events, 7);
-        assert_eq!(shown(&c), 8);
+        assert_eq!(shown(&c), 7);
         assert_eq!(c.more.as_deref(), Some("+1 więcej"));
     }
 

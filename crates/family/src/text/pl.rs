@@ -8,7 +8,7 @@ use super::{Condition, PrecipKind};
 
 pub const TODAY_HEADING: &str = "DZISIAJ";
 pub const TOMORROW_HEADING: &str = "JUTRO";
-pub const WEEK_HEADING: &str = "TEN TYDZIEŃ";
+pub const NEXT_DAYS_HEADING: &str = "NASTĘPNE DNI";
 pub const NO_EVENTS: &str = "Brak wydarzeń";
 pub const ALL_DAY: &str = "cały dzień";
 pub const NO_LESSONS: &str = "Brak lekcji";
@@ -299,7 +299,7 @@ mod tests {
     fn consts() {
         assert_eq!(TODAY_HEADING, "DZISIAJ");
         assert_eq!(TOMORROW_HEADING, "JUTRO");
-        assert_eq!(WEEK_HEADING, "TEN TYDZIEŃ");
+        assert_eq!(NEXT_DAYS_HEADING, "NASTĘPNE DNI");
         assert_eq!(NO_EVENTS, "Brak wydarzeń");
         assert_eq!(ALL_DAY, "cały dzień");
         assert_eq!(NO_LESSONS, "Brak lekcji");
