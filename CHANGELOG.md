@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.13](https://github.com/bwilczynski/tablica/compare/v0.1.12...v0.1.13) (2026-11-30)
+
+
+### Added
+
+* **homelab:** measure task titles with Inter's metrics ([21c7511](https://github.com/bwilczynski/tablica/commit/21c7511e4f3d620f01ce0bd49f63c79c0317b5dc))
+* **homelab:** read tasks from Twydo's dashboard view ([3028ee7](https://github.com/bwilczynski/tablica/commit/3028ee7a1ecbca807d033783b8b0ddbf15b2f2a0))
+* **homelab:** render roomy task rows, the coffee mug and Wkrótce ([5cd93d6](https://github.com/bwilczynski/tablica/commit/5cd93d641504745344915f06cc594e1b5e6f9362))
+* **homelab:** show upcoming tasks when the next two days are empty ([6b090eb](https://github.com/bwilczynski/tablica/commit/6b090ebe1ae82c457f5c16da42f517f1eaab9545))
+* **homelab:** two-line task rows, a roomy top half and an empty day ([1a77bc2](https://github.com/bwilczynski/tablica/commit/1a77bc220ebb135f82e76150eeac8f5ff46e3853))
+
 ## [0.1.12](https://github.com/bwilczynski/tablica/compare/v0.1.11...v0.1.12) (2026-11-30)
 
 
