@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.12](https://github.com/bwilczynski/tablica/compare/v0.1.11...v0.1.12) (2026-11-30)
+
+
+### Added
+
+* roomier calendar rows and "Następne dni" section ([16e1554](https://github.com/bwilczynski/tablica/commit/16e1554f4b7e2e27741c38b36a9cd4d714eca1e6))
+
+
+### Fixed
+
+* stretch family timetable rows to fill spare column height ([c313689](https://github.com/bwilczynski/tablica/commit/c313689bc94b784702c24282fb244464ae6c3459))
+
 ## [0.1.11](https://github.com/bwilczynski/tablica/compare/v0.1.10...v0.1.11) (2026-11-30)
 
 
