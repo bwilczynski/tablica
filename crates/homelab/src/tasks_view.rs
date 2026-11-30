@@ -384,7 +384,7 @@ fn build_with_budget(
         )
     });
 
-    let days: Vec<Fit> = snap.days[1..]
+    let mut days: Vec<Fit> = snap.days[1..]
         .iter()
         .enumerate()
         .map(|(i, open)| {
@@ -401,6 +401,27 @@ fn build_with_budget(
             ))
         })
         .collect();
+
+    // Nothing tomorrow or the day after: the bottom shows what is coming.
+    if snap.days[1..].iter().all(Vec::is_empty) && !snap.upcoming.is_empty() {
+        let rows: Vec<Row> = snap
+            .upcoming
+            .iter()
+            .filter_map(|t| {
+                let mut row = to_row(t);
+                row.right = Some(text::upcoming_date(t.due_date?, snap.today));
+                Some(row)
+            })
+            .collect();
+        if !rows.is_empty() {
+            days = vec![Fit::new(section(
+                text::UPCOMING_HEADER.to_string(),
+                rows,
+                false,
+                full,
+            ))];
+        }
+    }
 
     fit_halves(
         &mut col,
@@ -576,7 +597,7 @@ fn fit_halves(col: &mut TaskColumn, budget: u32, mut input: Halves) {
 mod tests {
     use super::*;
     use crate::measure::lines;
-    use crate::test_support::{sample_twydo, task};
+    use crate::test_support::{sample_twydo, task, task_on};
     use chrono::TimeZone;
     use chrono_tz::Europe::Warsaw;
 
@@ -1199,6 +1220,105 @@ mod tests {
         assert!(col.days[0].rows.iter().all(|r| r.two_lines));
         assert_eq!(total_of(&col.days[0]), 9);
         assert_eq!(total_of(&col.days[1]), 9);
+    }
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn monday() -> DateTime<Tz> {
+        at(2026, 11, 30, 8, 0)
+    }
+
+    fn upcoming_snap(now: DateTime<Tz>, n: usize) -> Stamped<TwydoSnapshot> {
+        snap(now, |s| {
+            s.days[1].clear();
+            s.days[2].clear();
+            s.upcoming = (0..n)
+                .map(|i| {
+                    task_on(
+                        &format!("u{i}"),
+                        &format!("Później {i}"),
+                        d(2026, 12, 4 + i as u32),
+                    )
+                })
+                .collect();
+        })
+    }
+
+    #[test]
+    fn wkrotce_replaces_two_empty_days() {
+        let now = monday();
+        let s = snap(now, |s| {
+            s.days[1].clear();
+            s.days[2].clear();
+            s.upcoming = vec![
+                task_on("u1", "Przegląd auta", d(2026, 12, 4)),
+                task_on("u2", "Urodziny", d(2026, 12, 15)),
+            ];
+        });
+        let col = split(&s, now);
+        assert_fits(&col, 404);
+        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Wkrótce"]);
+        let sec = &col.days[0];
+        assert!(sec.count.is_none() && !sec.empty && !sec.roomy && sec.more.is_none());
+        let rights: Vec<_> = sec.rows.iter().map(|r| r.right.as_deref()).collect();
+        assert_eq!(rights, [Some("pt. 04.12"), Some("15.12")]);
+    }
+
+    #[test]
+    fn wkrotce_needs_both_days_empty() {
+        let now = monday();
+        let mut s = upcoming_snap(now, 2);
+        s.data.days[2] = rows(1, "c");
+        let col = split(&s, now);
+        assert_fits(&col, 404);
+        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Jutro", "Środa"]);
+    }
+
+    #[test]
+    fn no_upcoming_keeps_empty_days() {
+        let now = monday();
+        let s = upcoming_snap(now, 0);
+        let col = split(&s, now);
+        assert_fits(&col, 404);
+        assert_eq!(col.days.len(), 2);
+        assert!(col.days.iter().all(|d| d.empty));
+    }
+
+    #[test]
+    fn wkrotce_overflow_counts_hidden() {
+        let now = monday();
+        let s = snap(now, |s| {
+            s.days[1].clear();
+            s.days[2].clear();
+            s.upcoming = (0..10)
+                .map(|i| task_on(&format!("u{i}"), LONG, d(2026, 12, 4 + i)))
+                .collect();
+        });
+        let col = split(&s, now);
+        assert_fits(&col, 404);
+        let sec = &col.days[0];
+        assert!(sec.rows.len() < 10);
+        assert_eq!(total_of(sec), 10);
+        assert_eq!(sec.more.as_deref().unwrap(), more_text(10 - sec.rows.len()));
+    }
+
+    #[test]
+    fn outage_never_uses_wkrotce_or_mug() {
+        let fetched = at(2026, 11, 29, 23, 40);
+        let s = snap(fetched, |s| {
+            s.days[1].clear();
+            s.days[2].clear();
+            s.upcoming = vec![task_on("u1", "Przegląd auta", d(2026, 12, 4))];
+        });
+        let col = split(&s, at(2026, 11, 30, 7, 0));
+        assert_fits(&col, 404);
+        assert!(col.days.iter().all(|s| s.title != "Wkrótce"));
+        assert_eq!(col.today, None);
+        assert_eq!(col.empty_today, None);
     }
 
     #[test]
