@@ -13,6 +13,9 @@ pub const TOMORROW_HEADER: &str = "Jutro";
 /// Shown by the template for a day without tasks.
 #[allow(dead_code)] // rendered by the template, not by Rust
 pub const EMPTY_DAY: &str = "—";
+/// Shown by the template under the mug, or alone, when Dziś has nothing on it.
+#[allow(dead_code)] // rendered by the template, not by Rust
+pub const EMPTY_TODAY: &str = "Możesz iść na kawę.";
 pub const TASKS_NO_DATA: &str = "Zadania: brak danych";
 pub const DUE_TODAY: &str = "dziś";
 pub const DUE_YESTERDAY: &str = "wczoraj";

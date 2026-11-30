@@ -66,7 +66,8 @@ pub fn build(
         || twydo_sync.is_some();
     HomelabView {
         placeholder: None,
-        tasks: twydo.map(|t| build_tasks(t, now)),
+        // Without a right column, the tasks take the full width.
+        tasks: twydo.map(|t| build_tasks(t, now, !any_right)),
         right: any_right.then(|| build_right(&health)),
     }
 }
@@ -145,7 +146,7 @@ mod tests {
         let c = Caches::new();
         let v = build(now(), Some(&sample_config()), c.inputs());
         assert_eq!(v.placeholder, None);
-        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now())));
+        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
         assert!(right.calm);
         assert!(right.weather.is_some());
@@ -178,7 +179,7 @@ mod tests {
             ..empty_config()
         };
         let v = build(now(), Some(&cfg), c.inputs());
-        assert!(v.tasks.is_some());
+        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), true)));
         assert_eq!(v.right, None);
     }
 
@@ -190,7 +191,9 @@ mod tests {
             twydo: sample_config().twydo,
             ..empty_config()
         };
-        let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
+        let v = build(now(), Some(&cfg), c.inputs());
+        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
+        let right = v.right.unwrap();
         assert!(!right.calm);
         assert_eq!(right.cards[0].headline, "Twydo: synchronizacja");
     }
