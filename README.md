@@ -4,7 +4,7 @@ A small, self-hosted backend for TRMNL e-ink displays, built for a single househ
 configured once.
 
 <p align="center">
-  <img src="docs/images/family-morning.png" width="800" alt="Morning family dashboard with the shared calendar, a maths test under its lesson, and a parent meeting under school events">
+  <img src="docs/images/family-morning.png" width="800" alt="Morning family dashboard with the shared calendar, a maths test under its lesson, a parent meeting after the last lesson, and tomorrow's quiz in the next-day summary">
 </p>
 
 <p align="center"><em>The family dashboard as the device shows it (sample data).</em></p>
@@ -27,7 +27,7 @@ configured once.
   time (`switch_at`) it moves on to the next school day and tomorrow's forecast.
 
 <p align="center">
-  <img src="docs/images/family-evening.png" width="600" alt="Evening family dashboard with tomorrow's lessons featured, a chemistry quiz under its lesson, and today's lesson times summarised">
+  <img src="docs/images/family-evening.png" width="600" alt="Evening family dashboard with tomorrow's lessons featured, a chemistry quiz under its lesson, a theatre trip after the last lesson, and today's lesson times summarised">
 </p>
 
 <p align="center"><em>The same dashboard after <code>switch_at</code>: tomorrow comes first.</em></p>
