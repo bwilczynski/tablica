@@ -9,6 +9,7 @@ use tablica_weather::{Condition, PrecipKind};
 pub const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 pub const OVERDUE_HEADER: &str = "Zaległe";
 pub const TODAY_HEADER: &str = "Dziś";
+pub const UPCOMING_HEADER: &str = "Wkrótce";
 pub const TOMORROW_HEADER: &str = "Jutro";
 /// Shown by the template for a day without tasks.
 #[allow(dead_code)] // rendered by the template, not by Rust
@@ -77,6 +78,15 @@ pub fn dd_mm(d: NaiveDate) -> String {
 /// "nd. 29.11"
 pub fn abs_header(d: NaiveDate) -> String {
     format!("{}. {}", weekday_short2(d), dd_mm(d))
+}
+
+/// "pt. 04.12" within the coming week, else "15.12".
+pub fn upcoming_date(d: NaiveDate, today: NaiveDate) -> String {
+    if (d - today).num_days() < 7 {
+        abs_header(d)
+    } else {
+        dd_mm(d)
+    }
 }
 
 /// "+2 więcej"
@@ -293,4 +303,19 @@ pub fn precip(kind: PrecipKind, at: NaiveTime) -> String {
         PrecipKind::Snow => "śnieg",
     };
     format!("{word} od {}", hhmm(at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upcoming_date_forms() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let on = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        assert_eq!(upcoming_date(on(4), today), "pt. 04.12");
+        assert_eq!(upcoming_date(on(6), today), "nd. 06.12");
+        assert_eq!(upcoming_date(on(7), today), "07.12");
+        assert_eq!(upcoming_date(on(15), today), "15.12");
+    }
 }
