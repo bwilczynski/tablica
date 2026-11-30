@@ -15,6 +15,7 @@ test-support = []
 tablica-core = { path = "../core" }
 tablica-weather = { path = "../weather" }
 anyhow.workspace = true
+skrifa.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 chrono-tz.workspace = true
