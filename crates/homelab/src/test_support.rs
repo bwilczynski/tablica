@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use chrono_tz::Europe::Warsaw;
 use chrono_tz::Tz;
 use tablica_core::cache::Stamped;
@@ -23,6 +23,15 @@ pub fn task(uid: &str, title: &str, kind: TaskKind, due: Option<&str>, done: boo
         kind,
         due: due.map(String::from),
         completed: done,
+        due_date: None,
+    }
+}
+
+/// An open task due on `due_date`, for the upcoming list.
+pub fn task_on(uid: &str, title: &str, due_date: NaiveDate) -> TaskRow {
+    TaskRow {
+        due_date: Some(due_date),
+        ..task(uid, title, TaskKind::Task, None, false)
     }
 }
 
@@ -66,6 +75,7 @@ pub fn sample_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
                 Some("Today"),
                 true,
             )],
+            upcoming: vec![],
             sync_attention: None,
         },
         fetched_at: now.with_timezone(&Utc),

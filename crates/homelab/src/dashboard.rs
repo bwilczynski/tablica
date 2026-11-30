@@ -438,17 +438,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incoherent_twydo_keeps_previous_snapshot() {
+    async fn refused_twydo_keeps_previous_snapshot() {
         let caches = sample_caches(SampleState::Calm);
         let before = caches.twydo.get().unwrap();
-        let (url, rec) = fake::start(Script(vec![fake::incoherent()])).await;
+        let refusal = serde_json::json!({
+            "code": -32000,
+            "message": "invalid views.get params",
+            "data": { "kind": "invalid" },
+        });
+        let (url, rec) = fake::start(Script(vec![fake::Conn::Refuse(refusal)])).await;
         let cfg = TwydoConfig {
             url,
             key: "k".into(),
         };
         let outcome = poll_twydo(&cfg, &caches.twydo, Duration::from_secs(5)).await;
         assert_eq!(outcome, Outcome::Failed);
-        assert_eq!(rec.lock().unwrap().headers.len(), 2);
+        assert_eq!(rec.lock().unwrap().headers.len(), 1);
         assert_eq!(caches.twydo.get().unwrap(), before);
         assert!(caches.twydo.status().failing);
     }

@@ -12,8 +12,8 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use super::{TwydoError, TwydoSnapshot, ViewsGetResult, assemble};
 
-/// The views fetched, in request-id order (ids 1..=3).
-const VIEWS: [&str; 3] = ["next_3_days", "today", "done"];
+/// The one view fetched, as request id 1.
+const VIEW: &str = "dashboard";
 
 /// `http(s)://host[:port][/base]` to `ws(s)://host[:port][/base]/ws`.
 fn ws_url(url: &str) -> Result<String, TwydoError> {
@@ -28,21 +28,14 @@ fn ws_url(url: &str) -> Result<String, TwydoError> {
     Ok(format!("{rest}/ws"))
 }
 
-/// Read the three views and combine them; retry once when they were not coherent.
-/// The whole call, retry included, is bounded by `timeout`.
+/// Read the `dashboard` view. The whole call is bounded by `timeout`.
 pub async fn fetch_snapshot(
     url: &str,
     key: &str,
     timeout: Duration,
 ) -> Result<TwydoSnapshot, TwydoError> {
     let ws = ws_url(url)?;
-    let run = async {
-        match fetch_once(&ws, key).await {
-            Err(TwydoError::Incoherent) => fetch_once(&ws, key).await,
-            other => other,
-        }
-    };
-    tokio::time::timeout(timeout, run)
+    tokio::time::timeout(timeout, fetch_once(&ws, key))
         .await
         .unwrap_or_else(|_| Err(TwydoError::Connect("timed out".into())))
 }
@@ -60,21 +53,18 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
         .await
         .map_err(|e| TwydoError::Connect(e.to_string()))?;
 
-    for (i, view) in VIEWS.iter().enumerate() {
-        let frame = json!({
-            "jsonrpc": "2.0",
-            "id": i + 1,
-            "method": "views.get",
-            "params": { "view": view },
-        });
-        socket
-            .send(Message::text(frame.to_string()))
-            .await
-            .map_err(|e| TwydoError::Connect(e.to_string()))?;
-    }
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "views.get",
+        "params": { "view": VIEW },
+    });
+    socket
+        .send(Message::text(frame.to_string()))
+        .await
+        .map_err(|e| TwydoError::Connect(e.to_string()))?;
 
-    let mut replies: [Option<ViewsGetResult>; 3] = [None, None, None];
-    while replies.iter().any(Option::is_none) {
+    let reply = loop {
         let msg = socket
             .next()
             .await
@@ -84,13 +74,10 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
             Message::Text(text) => {
                 let frame: Value = serde_json::from_str(text.as_str())
                     .map_err(|_| TwydoError::Protocol("invalid json frame"))?;
-                // Notifications carry no id.
-                let Some(id) = frame.get("id").and_then(Value::as_u64) else {
+                // Notifications carry no id; other ids are not ours.
+                if frame.get("id").and_then(Value::as_u64) != Some(1) {
                     continue;
-                };
-                let Some(slot) = id.checked_sub(1).and_then(|i| replies.get_mut(i as usize)) else {
-                    continue;
-                };
+                }
                 if let Some(error) = frame.get("error") {
                     return Err(refusal(error));
                 }
@@ -98,10 +85,8 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
                     .get("result")
                     .cloned()
                     .ok_or(TwydoError::Protocol("reply without result"))?;
-                *slot = Some(
-                    serde_json::from_value(result)
-                        .map_err(|_| TwydoError::Protocol("malformed views.get result"))?,
-                );
+                break serde_json::from_value::<ViewsGetResult>(result)
+                    .map_err(|_| TwydoError::Protocol("malformed views.get result"))?;
             }
             Message::Ping(payload) => {
                 socket
@@ -112,14 +97,11 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
             Message::Close(_) => return Err(TwydoError::Protocol("connection closed early")),
             _ => {}
         }
-    }
+    };
     // Best effort: the snapshot is already complete.
     let _ = socket.close(None).await;
 
-    let [Some(next3), Some(today), Some(done)] = replies else {
-        return Err(TwydoError::Protocol("missing reply"));
-    };
-    assemble(next3, today, done)
+    Ok(assemble(reply))
 }
 
 /// A JSON-RPC `error` object as an error: its code and `data.kind`, never its
@@ -134,6 +116,13 @@ fn refusal(error: &Value) -> TwydoError {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         })
         .map(str::to_owned);
+    // A matched old stack refuses the dashboard view with kind "invalid" (an old
+    // daemon: "unknown view"; an old gateway: "invalid views.get params"). A mixed
+    // stack may instead surface as a closed connection; generic closes are not
+    // mapped to this version error.
+    if kind.as_deref() == Some("invalid") {
+        return TwydoError::Protocol("twydo too old: needs the dashboard view (protocol 5)");
+    }
     TwydoError::Rpc {
         code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
         kind,
@@ -199,8 +188,7 @@ pub mod fake_gateway {
     /// How one connection is answered.
     #[derive(Clone)]
     pub enum Conn {
-        /// Answer each `views.get` with `result` of its view name
-        /// (`next_3_days`, `today`, `done`).
+        /// Answer each `views.get` with `result` of its view name (`dashboard`).
         Views(HashMap<&'static str, Value>),
         /// Answer request id 1 with this JSON-RPC `error` object and nothing else.
         Refuse(Value),
@@ -302,34 +290,20 @@ pub mod fake_gateway {
         })
     }
 
-    /// Three coherent views at `revision` with a single task `uid` due today.
+    /// A `dashboard` view at `revision` with a single task `t1` due today.
     pub fn coherent(revision: u64) -> Conn {
-        let today = "2026-11-29";
         let row = json!({
             "uid": "t1", "title": "Buy milk", "depth": 0,
             "kind": "Task", "due": null, "completed": false,
         });
-        Conn::Views(HashMap::from([
-            (
-                "next_3_days",
-                view(
-                    revision,
-                    today,
-                    json!([{ "group": "today", "rows": [row] }]),
-                ),
+        Conn::Views(HashMap::from([(
+            "dashboard",
+            view(
+                revision,
+                "2026-11-29",
+                json!([{ "group": "today", "rows": [row] }]),
             ),
-            ("today", view(revision, today, json!([]))),
-            ("done", view(revision, today, json!([]))),
-        ]))
-    }
-
-    /// Views that disagree on the revision (`next_3_days` at 7, the rest at 8).
-    pub fn incoherent() -> Conn {
-        let Conn::Views(mut views) = coherent(8) else {
-            unreachable!()
-        };
-        views.insert("next_3_days", view(7, "2026-11-29", json!([])));
-        Conn::Views(views)
+        )]))
     }
 }
 
@@ -344,7 +318,7 @@ mod tests {
     const LONG: Duration = Duration::from_secs(5);
 
     #[tokio::test]
-    async fn sends_bearer_and_three_views() {
+    async fn sends_one_dashboard_request() {
         let (url, rec) = fake::start(Script(vec![fake::coherent(7)])).await;
         let snap = fetch_snapshot(&url, "sekret", LONG).await.unwrap();
         assert_eq!(snap.days[0].len(), 1);
@@ -364,23 +338,50 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(views, [(1, "next_3_days"), (2, "today"), (3, "done")]);
-    }
-
-    /// Mismatched revisions: next_3_days is at 7, the rest at 8.
-    #[tokio::test]
-    async fn retries_once_on_incoherent_then_succeeds() {
-        let (url, rec) = fake::start(Script(vec![fake::incoherent(), fake::coherent(8)])).await;
-        assert!(fetch_snapshot(&url, "k", LONG).await.is_ok());
-        assert_eq!(rec.lock().unwrap().headers.len(), 2);
+        assert_eq!(views, [(1, "dashboard")]);
     }
 
     #[tokio::test]
-    async fn incoherent_twice_is_an_error() {
-        let (url, rec) = fake::start(Script(vec![fake::incoherent()])).await;
+    async fn upcoming_rows_keep_their_due_date_over_the_wire() {
+        let row = json!({
+            "uid": "t2", "title": "Pay rent", "depth": 0,
+            "kind": "Task", "due": null, "completed": false,
+            "due_date": "2026-12-03",
+        });
+        let conn = Conn::Views(std::collections::HashMap::from([(
+            "dashboard",
+            fake::view(
+                7,
+                "2026-11-29",
+                json!([{ "group": "next7_days", "rows": [row] }]),
+            ),
+        )]));
+        let (url, _) = fake::start(Script(vec![conn])).await;
+        let snap = fetch_snapshot(&url, "k", LONG).await.unwrap();
+        assert_eq!(snap.upcoming.len(), 1);
+        assert_eq!(snap.upcoming[0].uid, "t2");
+        assert_eq!(
+            snap.upcoming[0].due_date,
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 3)
+        );
+    }
+
+    #[tokio::test]
+    async fn old_gateway_is_reported_as_too_old() {
+        let refusal = json!({
+            "code": -32000,
+            "message": "invalid views.get params",
+            "data": { "kind": "invalid" },
+        });
+        let (url, _) = fake::start(Script(vec![Conn::Refuse(refusal)])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
-        assert_eq!(err, TwydoError::Incoherent);
-        assert_eq!(rec.lock().unwrap().headers.len(), 2);
+        assert_eq!(
+            err,
+            TwydoError::Protocol("twydo too old: needs the dashboard view (protocol 5)")
+        );
+        let text = err.to_string();
+        assert!(text.contains("protocol 5"), "{text}");
+        assert!(!text.contains("invalid views.get"), "{text}");
     }
 
     #[tokio::test]
@@ -388,7 +389,7 @@ mod tests {
         let refusal = json!({
             "code": -32000,
             "message": "not allowed for this device",
-            "data": { "kind": "invalid" },
+            "data": { "kind": "forbidden" },
         });
         let (url, _) = fake::start(Script(vec![Conn::Refuse(refusal)])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
@@ -396,10 +397,10 @@ mod tests {
             err,
             TwydoError::Rpc {
                 code: -32000,
-                kind: Some("invalid".into())
+                kind: Some("forbidden".into())
             }
         );
-        assert_eq!(err.to_string(), "twydo refused (-32000, invalid)");
+        assert_eq!(err.to_string(), "twydo refused (-32000, forbidden)");
     }
 
     /// The message (which may quote the request) and a kind that is not a token are dropped.
