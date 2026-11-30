@@ -63,10 +63,13 @@ pub fn sample_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
                     ),
                     task("t2", "Zamówić kawę", Task, Some("Tomorrow"), false),
                 ],
-                vec![
-                    task("a1", "Miesięczny bilans", Checklist, Some("Tue"), false),
-                    task("a2", "Odebrać paczkę", Task, Some("Tue"), false),
-                ],
+                vec![task(
+                    "a1",
+                    "Miesięczny bilans",
+                    Checklist,
+                    Some("Tue"),
+                    false,
+                )],
             ],
             completed_today: vec![task(
                 "c1",

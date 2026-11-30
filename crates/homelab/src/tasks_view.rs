@@ -59,6 +59,8 @@ pub struct Row {
 #[derive(Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct EmptyToday {
     pub mug: bool,
+    /// The line under the mug, or alone.
+    pub text: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,24 +77,24 @@ pub enum Due {
 
 // Mirrored by the template (`templates/homelab.html`).
 const COLUMN_PX: u32 = 404;
-const HEADER_PX: u32 = 32;
-const ROW_PX: u32 = 32;
-const ROW2_PX: u32 = 56;
-const ROOMY_PX: u32 = 40;
-const ROOMY2_PX: u32 = 68;
-const MORE_PX: u32 = 24;
-const NOTE_PX: u32 = 20;
-const MUG_PX: u32 = 120;
-const TITLE_FONT: f32 = 21.0;
-const ROOMY_FONT: f32 = 23.0;
-const LABEL_FONT: f32 = 17.0;
-const LABEL_WEIGHT: f32 = 600.0;
-const SPLIT_W: f32 = 403.0;
-const FULL_W: f32 = 756.0;
-const GAP: f32 = 10.0;
+pub(crate) const HEADER_PX: u32 = 32;
+pub(crate) const ROW_PX: u32 = 32;
+pub(crate) const ROW2_PX: u32 = 56;
+pub(crate) const ROOMY_PX: u32 = 40;
+pub(crate) const ROOMY2_PX: u32 = 68;
+pub(crate) const MORE_PX: u32 = 24;
+pub(crate) const NOTE_PX: u32 = 20;
+pub(crate) const MUG_PX: u32 = 120;
+pub(crate) const TITLE_FONT: f32 = 21.0;
+pub(crate) const ROOMY_FONT: f32 = 23.0;
+pub(crate) const LABEL_FONT: f32 = 17.0;
+pub(crate) const LABEL_WEIGHT: f32 = 600.0;
+pub(crate) const SPLIT_W: f32 = 403.0;
+pub(crate) const FULL_W: f32 = 756.0;
+pub(crate) const GAP: f32 = 10.0;
 const LABEL_PAD: f32 = 8.0;
-const BOX: f32 = 18.0;
-const ROOMY_BOX: f32 = 22.0;
+pub(crate) const BOX: f32 = 18.0;
+pub(crate) const ROOMY_BOX: f32 = 22.0;
 const OVERDUE_MAX_ROWS: usize = 3;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -180,7 +182,7 @@ fn due_time(due: &Option<String>) -> Option<NaiveTime> {
 
 /// The width a row's title gets: the row minus the checkbox, the gap and,
 /// with a right label, another gap, the label's padding and the label.
-fn title_width(full: bool, roomy: bool, right: Option<&str>) -> f32 {
+pub(crate) fn title_width(full: bool, roomy: bool, right: Option<&str>) -> f32 {
     let width = if full { FULL_W } else { SPLIT_W };
     let checkbox = if roomy { ROOMY_BOX } else { BOX };
     width
@@ -259,8 +261,8 @@ fn section_px(s: &Section) -> u32 {
 fn empty_today_px(e: Option<EmptyToday>) -> u32 {
     match e {
         None => 0,
-        Some(EmptyToday { mug: true }) => MUG_PX,
-        Some(EmptyToday { mug: false }) => ROOMY_PX,
+        Some(EmptyToday { mug: true, .. }) => MUG_PX,
+        Some(EmptyToday { mug: false, .. }) => ROOMY_PX,
     }
 }
 
@@ -586,7 +588,10 @@ fn fit_halves(col: &mut TaskColumn, budget: u32, mut input: Halves) {
 
         col.overdue = overdue.map(|f| f.sec);
         col.today = Some(today.sec);
-        col.empty_today = empty_today.then_some(EmptyToday { mug });
+        col.empty_today = empty_today.then_some(EmptyToday {
+            mug,
+            text: text::EMPTY_TODAY,
+        });
         col.days = days.into_iter().map(|f| f.sec).collect();
         col.top_px = top_px;
         return;
@@ -768,7 +773,10 @@ mod tests {
         assert_eq!(col.empty_today, None);
         assert_eq!(today(&col).rows[0].right.as_deref(), Some("18:00"));
         assert!(col.days[1].rows[0].square);
-        assert!(!col.days[1].rows[1].square);
+        assert!(!col.days[0].rows[0].square);
+        // The calm screenshot shows Dziś whole, the completed row included.
+        assert_eq!(today(&col).rows.len(), 3);
+        assert_eq!(today(&col).more, None);
         assert_fits(&col, 404);
     }
 
@@ -948,7 +956,13 @@ mod tests {
             s.completed_today.clear();
         });
         let col = split(&s, now);
-        assert_eq!(col.empty_today, Some(EmptyToday { mug: true }));
+        assert_eq!(
+            col.empty_today,
+            Some(EmptyToday {
+                mug: true,
+                text: text::EMPTY_TODAY
+            })
+        );
         let dzis = today(&col);
         assert_eq!(dzis.title, "Dziś");
         assert_eq!(dzis.count, None);
@@ -1029,7 +1043,7 @@ mod tests {
         stale(&mut s, now);
         let col = split(&s, now);
         assert_eq!(col.top_px, 192);
-        assert_eq!(col.empty_today, Some(EmptyToday { mug: true }));
+        assert_eq!(col.empty_today.map(|e| e.mug), Some(true));
         assert_eq!(col.overdue, None);
         assert_eq!(
             col.note.as_deref(),

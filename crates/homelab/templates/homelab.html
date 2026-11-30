@@ -4,27 +4,46 @@
   .center { align-items: center; justify-content: center; }
   .msg { font-size: 48px; font-weight: 700; }
 
-  /* Left column. Heights are mirrored by the *_PX constants in src/tasks_view.rs:
-     404px under the date, header 32, row 32, more 24, note 20. */
+  /* Left column. Mirrored by the constants in src/tasks_view.rs; keep them equal.
+     Heights: 404px under the date; header 32 (Zaległe: 28 + 4 margin); compact
+     row 32, two lines 56; roomy row 40, two lines 68; more 24; note 20; mug 120.
+     The top block (Zaległe, Dziś) is exactly top_px tall and clips; an empty
+     Dziś's mug (or text row) is centred in what is left of it.
+     Widths: content 403px split (450 - 2x22 padding - 3 border), 756px full;
+     checkbox 18 (roomy 22), gap 10, then the title, then with a label another
+     gap 10 and the label: 8px padding, 17px, weight 600. Titles 21px (roomy 23),
+     weight 400, line-height 24 (roomy 28), at most two lines. */
   .L { width: 450px; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
   .L.split { border-right: 3px solid #000; }
   .L.full { width: 800px; }
   .date { font-size: 28px; font-weight: 800; height: 34px; line-height: 34px; margin-bottom: 6px; white-space: nowrap; flex-shrink: 0; }
   .stale { font-size: 14px; color: #555; height: 20px; line-height: 20px; white-space: nowrap; flex-shrink: 0; }
-  .dh { height: 32px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 3px; border-bottom: 2px solid #000; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+  .top { display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  .sec { display: flex; flex-direction: column; flex-shrink: 0; }
+  .dh { height: 32px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 3px; border-bottom: 2px solid #000; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
   .dh .cnt { font-weight: 600; color: #555; text-transform: none; letter-spacing: 0; }
   .dh.od .cnt { color: #fff; }
   .dh.od { height: 28px; margin-top: 4px; align-items: center; padding: 0 8px; border-bottom: 0; border-radius: 3px; background: #000; color: #fff; }
-  .t { height: 32px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; font-size: 21px; white-space: nowrap; }
-  .t .ti { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .t .b { width: 18px; height: 18px; border: 2.5px solid #000; border-radius: 9px; flex-shrink: 0; }
+  .t { height: 32px; flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; padding-top: 4px; font-size: 21px; line-height: 24px; }
+  .t.l2 { height: 56px; }
+  .t .ti { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
+  .t .b { width: 18px; height: 18px; margin-top: 3px; border: 2.5px solid #000; border-radius: 9px; flex-shrink: 0; }
+  .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; white-space: nowrap; }
+  .t.e { color: #aaa; padding-left: 28px; white-space: nowrap; }
+  .roomy .t { height: 40px; padding-top: 6px; font-size: 23px; line-height: 28px; }
+  .roomy .t.l2 { height: 68px; }
+  .roomy .t .b { width: 22px; height: 22px; border-radius: 11px; }
+  .roomy .t.e { padding-left: 32px; }
   .t .b.cl { border-radius: 3px; }
   .t.x { color: #aaa; }
   .t.x .ti { text-decoration: line-through; }
   .t.x .b { border-color: #aaa; background: #aaa; }
-  .t.e { color: #aaa; padding-left: 28px; }
-  .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; }
-  .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 600; padding-left: 28px; }
+  .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 600; padding-left: 28px; white-space: nowrap; }
+  .roomy .more { padding-left: 32px; }
+  .mug { height: 120px; margin: auto 0; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  .mug svg { width: 80px; height: 80px; }
+  .sec.ce { margin: auto 0; }
+  .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
   /* Right column. */
   .R { flex: 1; min-width: 0; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; overflow: hidden; }
@@ -59,12 +78,14 @@
   .chips .q { color: #555; font-weight: 400; }
 </style>
 {%- macro section(s, overdue) %}
+  <div class="sec{% if s.roomy %} roomy{% endif %}">
   <div class="dh{% if overdue %} od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="cnt">{{ s.count }}</div>{% endif %}</div>
   {%- if s.empty %}<div class="t e">—</div>{% endif %}
   {%- for r in s.rows %}
-  <div class="t{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm">{{ r.right }}</div>{% endif %}</div>
+  <div class="t{% if r.two_lines %} l2{% endif %}{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm">{{ r.right }}</div>{% endif %}</div>
   {%- endfor %}
   {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
+  </div>
 {%- endmacro %}
 {%- if placeholder %}
 <div class="root center"><div class="msg">{{ placeholder }}</div></div>
@@ -74,7 +95,20 @@
   <div class="L {% if right %}split{% else %}full{% endif %}">
     <div class="date">{{ tasks.date }}</div>
     {%- if tasks.note %}<div class="stale">{{ tasks.note }}</div>{% endif %}
+    {%- if tasks.today %}
+    <div class="top" style="height: {{ tasks.top_px }}px;">
     {%- if tasks.overdue %}{{ section(tasks.overdue, true) }}{% endif %}
+    {{- section(tasks.today, false) }}
+    {%- if tasks.empty_today %}
+    {%- if tasks.empty_today.mug %}
+    <div class="mug">{% include "icons/coffee.svg" %}<div class="mt">{{ tasks.empty_today.text }}</div></div>
+    {%- else %}
+    <div class="sec roomy ce"><div class="t e">{{ tasks.empty_today.text }}</div></div>
+    {%- endif %}
+    {%- endif %}
+    </div>
+    {%- elif tasks.overdue %}{{ section(tasks.overdue, true) }}
+    {%- endif %}
     {%- for d in tasks.days %}{{ section(d, false) }}{% endfor %}
   </div>
   {%- endif %}
