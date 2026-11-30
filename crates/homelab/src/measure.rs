@@ -1,6 +1,5 @@
 //! Title measurement with Inter's advance widths, so the task column knows
 //! whether a title wraps to a second line.
-#![allow(dead_code)] // used by the task column (a later task)
 
 use std::sync::LazyLock;
 
@@ -15,10 +14,14 @@ static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
     FontRef::new(include_bytes!("../../../assets/fonts/Inter.ttf")).expect("Inter.ttf parses")
 });
 
-/// Sum of Inter advance widths at `font_px` and the given `wght`.
+/// Sum of Inter advance widths at `font_px` and the given `wght`. The optical
+/// size follows the font size, as the renderer sets it: Inter's `opsz` axis
+/// (14 to 32) draws larger text tighter.
 pub(crate) fn text_width(s: &str, font_px: f32, weight: f32) -> f32 {
     let font = &*FONT;
-    let location = font.axes().location([("wght", weight)]);
+    let location = font
+        .axes()
+        .location([("wght", weight), ("opsz", font_px.clamp(14.0, 32.0))]);
     let metrics = font.glyph_metrics(Size::new(font_px), LocationRef::from(&location));
     let charmap = font.charmap();
     let fallback = charmap.map('0');
@@ -66,9 +69,17 @@ mod tests {
 
     #[test]
     fn width_scales_with_size() {
-        let a = text_width("Zamówić kawę", 21.0, 400.0);
-        let b = text_width("Zamówić kawę", 42.0, 400.0);
+        let a = text_width("Zamówić kawę", 32.0, 400.0);
+        let b = text_width("Zamówić kawę", 64.0, 400.0);
         assert!((b - 2.0 * a).abs() < 0.5, "{a} vs {b}");
+    }
+
+    #[test]
+    fn optical_size_follows_font_size() {
+        // At 23 px Inter's opsz axis draws about 5% tighter than at 14.
+        let small = text_width("Zamówić kawę", 14.0, 400.0) / 14.0;
+        let large = text_width("Zamówić kawę", 23.0, 400.0) / 23.0;
+        assert!(large < small * 0.97, "{small} vs {large} per px");
     }
 
     #[test]
