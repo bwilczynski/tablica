@@ -3,6 +3,7 @@
 pub mod config;
 pub mod dashboard;
 pub mod health_view;
+mod measure;
 #[cfg(test)]
 mod render_tests;
 pub mod synology;
