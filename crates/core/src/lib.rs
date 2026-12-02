@@ -3,6 +3,7 @@ pub mod config;
 pub mod dashboard;
 pub mod device_api;
 pub mod diagnostics;
+pub mod header;
 pub mod history;
 pub mod metrics;
 pub mod polling;

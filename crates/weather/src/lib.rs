@@ -40,6 +40,21 @@ pub enum Condition {
     Storm,
 }
 
+impl Condition {
+    /// The shared weather icon's name: `shared/icons/<name>.svg` in core's templates.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Condition::Clear => "clear",
+            Condition::PartlyCloudy => "partly-cloudy",
+            Condition::Cloudy => "cloudy",
+            Condition::Fog => "fog",
+            Condition::Rain => "rain",
+            Condition::Snow => "snow",
+            Condition::Storm => "storm",
+        }
+    }
+}
+
 /// Kind of expected precipitation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrecipKind {
@@ -265,6 +280,30 @@ pub async fn fetch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn condition_icons_name_the_shared_svgs() {
+        use Condition::*;
+        let all = [Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Storm];
+        let names: Vec<_> = all.iter().map(|c| c.icon()).collect();
+        assert_eq!(
+            names,
+            [
+                "clear",
+                "partly-cloudy",
+                "cloudy",
+                "fog",
+                "rain",
+                "snow",
+                "storm"
+            ]
+        );
+        let icons =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/templates/shared/icons");
+        for n in names {
+            assert!(icons.join(format!("{n}.svg")).is_file(), "{n}.svg");
+        }
+    }
+
     use super::*;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};

@@ -1,0 +1,13 @@
+{#- The shared header, from `header` (tablica_core::header::Header). -#}
+<div class="hd">
+  <div class="dt">{{ header.weekday }} <span>{{ header.rest }}</span></div>
+  {%- if header.weather %}{% set w = header.weather %}
+  <div class="wx">
+    <div class="wi">{% include "shared/icons/" ~ w.icon ~ ".svg" %}</div>
+    <div class="tp">{{ w.temp }}</div>
+    <div class="wt"><div class="wc">{{ w.condition }}</div>{% if header.note or w.detail %}<div class="wd">{{ header.note or w.detail }}</div>{% endif %}</div>
+  </div>
+  {%- elif header.note %}
+  <div class="wn">{{ header.note }}</div>
+  {%- endif %}
+</div>
