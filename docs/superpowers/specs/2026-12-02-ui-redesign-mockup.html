@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tablica: UI redesign mockups</title>
+<style>
+  @font-face { font-family: "Inter"; src: url("../../../assets/fonts/Inter.ttf"); font-weight: 100 900; }
+  body { margin: 0; padding: 24px 16px 64px; background: #ecebe8; color: #1a1a1a; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1680px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 40px 0 4px; }
+  p.note { color: #555; margin: 0 0 14px; max-width: 900px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { font-size: 13px; color: #555; margin-top: 6px; }
+  .frame { display: inline-block; border: 10px solid #2a2a2a; border-radius: 10px; line-height: 0; }
+  .frame > * { line-height: 1.25; }
+  .frame img { width: 800px; height: 480px; }
+
+  /* ==== the 800x480 screen: only #000 #555 #aaa #fff ==== */
+  .scr, .scr * { box-sizing: border-box; }
+  .scr { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; font-size: 15px; line-height: 1.25;
+         display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums; }
+  svg { display: block; }
+
+  /* ---- shared components (both directions) ---- */
+  .lbl { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 800; text-transform: uppercase;
+         letter-spacing: .08em; padding-bottom: 4px; border-bottom: 2px solid #000; white-space: nowrap; flex-shrink: 0; }
+  .lbl .n { color: #555; letter-spacing: 0; font-weight: 700; text-transform: none; font-size: 13px; }
+  .lbl.inv { background: #000; color: #fff; border: 0; border-radius: 6px; padding: 5px 8px; }
+  .lbl.inv .n { color: #fff; }
+  .lbl.sp { margin-top: 14px; }
+  .pill { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; border: 1.5px solid #000;
+          font-size: 11px; font-weight: 800; letter-spacing: .02em; white-space: nowrap; flex-shrink: 0; }
+  .pill.inv { background: #000; color: #fff; }
+  .pill.big { height: 22px; font-size: 13px; padding: 0 8px; }
+
+  /* calendar items */
+  .it { display: flex; gap: 9px; padding: 6px 0 4px; }
+  .it .m { width: 4px; border-radius: 2px; background: #000; flex-shrink: 0; }
+  .it .m.q { background: #aaa; }
+  .it .c { flex: 1; min-width: 0; }
+  .it .r { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .it .ti { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .it .tm { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .it .sub { font-size: 12px; color: #555; margin-top: 1px; }
+  .dl { font-size: 12px; font-weight: 800; color: #555; text-transform: uppercase; letter-spacing: .06em; margin-top: 8px;
+        padding-bottom: 2px; border-bottom: 1px solid #aaa; }
+
+  /* timetable */
+  .kh { display: flex; justify-content: space-between; align-items: center; height: 26px; flex-shrink: 0; }
+  .kh .k { font-size: 17px; font-weight: 800; }
+  .ls { display: flex; flex-direction: column; justify-content: center; border-bottom: 1px solid #aaa; flex: 1 0 0; max-height: 44px; min-height: 34px; }
+  .ls.ev { max-height: 58px; }
+  .ls .r { display: flex; align-items: center; gap: 8px; }
+  .ls .h { width: 40px; font-size: 13px; font-weight: 600; color: #555; flex-shrink: 0; }
+  .ls .s { font-size: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ls .s.x { text-decoration: line-through; color: #555; }
+  .ls .e { margin-left: 48px; display: flex; align-items: center; gap: 5px; font-size: 12px; color: #555; margin-top: 2px; white-space: nowrap; }
+  .ls .e .pill { color: #000; }
+  .aft { display: flex; gap: 9px; align-items: center; padding: 7px 0; border-bottom: 1px solid #aaa; flex-shrink: 0; }
+  .aft .m { width: 4px; align-self: stretch; border-radius: 2px; background: #000; }
+  .aft .h { width: 35px; font-size: 13px; font-weight: 600; color: #555; }
+  .aft .s { font-size: 14px; font-weight: 700; }
+  .sum { margin-top: auto; border: 2px solid #aaa; border-radius: 8px; padding: 6px 8px; flex-shrink: 0; }
+  .sum .sh { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; }
+  .sum .sh .n { color: #555; font-weight: 700; }
+  .sum .ss { font-size: 12px; color: #555; margin-top: 2px; }
+  .sum .se { font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+  /* tasks */
+  .t { display: flex; align-items: center; gap: 11px; height: 38px; font-size: 21px; white-space: nowrap; flex-shrink: 0; }
+  .t .b { width: 20px; height: 20px; border: 2.5px solid #000; border-radius: 10px; flex-shrink: 0; }
+  .t .b.cl { border-radius: 4px; }
+  .t .ti { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .t .tm { font-size: 16px; font-weight: 700; }
+  .t .tm.od { background: #000; color: #fff; border-radius: 5px; padding: 1px 7px; font-size: 14px; }
+  .t.x { color: #aaa; } .t.x .ti { text-decoration: line-through; } .t.x .b { border-color: #aaa; background: #aaa; }
+  .t.sm { height: 32px; font-size: 19px; }
+  .t.sm .b { width: 18px; height: 18px; }
+  .more { font-size: 14px; font-weight: 700; color: #555; padding-left: 31px; height: 24px; line-height: 24px; flex-shrink: 0; }
+
+  /* homelab right side */
+  .fc { display: flex; gap: 8px; flex-shrink: 0; }
+  .fd { flex: 1; border: 2px solid #000; border-radius: 8px; padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  .fd .d { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+  .fd svg { width: 30px; height: 30px; margin: 1px 0; }
+  .fd .v { font-size: 16px; font-weight: 800; }
+  .fd .v span { color: #555; font-weight: 600; }
+  .st { display: flex; align-items: center; gap: 10px; height: 33px; font-size: 18px; border-bottom: 1px solid #aaa; white-space: nowrap; flex-shrink: 0; }
+  .st:last-child { border-bottom: 0; }
+  .st .ok { width: 18px; height: 18px; flex-shrink: 0; }
+  .st .v { margin-left: auto; font-weight: 800; }
+  .st .v span { font-weight: 500; color: #555; }
+  .st.q { color: #555; }
+  .bar { width: 96px; height: 14px; border: 2px solid #000; border-radius: 7px; margin-left: auto; padding: 2px; flex-shrink: 0; }
+  .bar i { display: block; height: 6px; border-radius: 3px; background: #000; }
+  .bar + .v { margin-left: 4px; }
+  .card { border-radius: 10px; padding: 10px 12px; display: flex; gap: 11px; align-items: flex-start; flex-shrink: 0; margin-top: 8px; }
+  .card:first-child { margin-top: 0; }
+  .card svg { width: 28px; height: 28px; flex-shrink: 0; }
+  .card .ct { flex: 1; min-width: 0; }
+  .card .ch { font-size: 20px; font-weight: 800; line-height: 1.15; }
+  .card .cd { font-size: 14px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.crit { background: #000; color: #fff; }
+  .card.warn { border: 2.5px solid #000; padding: 8px 10px; }
+  .card.warn .cd { color: #555; }
+  .card.nodata { background: #555; color: #fff; }
+  .foot { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+
+  /* ---- Direction A: black bezel, rounded panels, title bar at the bottom ---- */
+  .A { background: #000; padding: 6px 6px 0; }
+  .A .grid { flex: 1; min-height: 0; display: flex; gap: 6px; }
+  .A .p { background: #fff; border-radius: 10px; padding: 11px 12px 10px; display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }
+  .A .tb { height: 42px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; color: #fff; white-space: nowrap; }
+  .A .tb .logo { width: 24px; height: 24px; border-radius: 6px; background: #fff; color: #000; display: flex; align-items: center; justify-content: center; }
+  .A .tb .logo svg { width: 16px; height: 16px; }
+  .A .tb .ttl { font-size: 18px; font-weight: 800; }
+  .A .tb .ins { font-size: 14px; color: #aaa; font-weight: 600; }
+  .A .tb .wx { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .A .tb .wx svg { width: 26px; height: 26px; }
+  .A .tb .wx .tp { font-size: 20px; font-weight: 800; }
+
+  /* ---- Direction B: white header on top, open columns, light rules ---- */
+  .B .hd { height: 66px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; border-bottom: 3px solid #000; }
+  .B .hd .dt { font-size: 30px; font-weight: 800; letter-spacing: -.01em; }
+  .B .hd .dt span { color: #555; font-weight: 600; }
+  .B .hd .wx { display: flex; align-items: center; gap: 10px; }
+  .B .hd .wx svg { width: 40px; height: 40px; }
+  .B .hd .wx .tp { font-size: 36px; font-weight: 800; letter-spacing: -.03em; }
+  .B .hd .wx .wt { display: flex; flex-direction: column; }
+  .B .hd .wx .c { font-size: 15px; font-weight: 700; }
+  .B .hd .wx .d { font-size: 12px; color: #555; font-weight: 600; }
+  .B .grid { flex: 1; min-height: 0; display: flex; }
+  .B .p { padding: 12px 16px 12px; display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }
+  .B .p + .p { border-left: 2px solid #aaa; }
+
+  /* ---- Direction A + dithered greys: 2x2 tiles of the four real greys, drawn pixel-exact ---- */
+  .d1 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .d2 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23aaa'/%3E%3C/svg%3E"); }
+  .d4 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000'/%3E%3Crect x='1' width='1' height='1' fill='%23555'/%3E%3Crect y='1' width='1' height='1' fill='%23555'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23000'/%3E%3C/svg%3E"); }
+  .D, .D .d1, .D .d2, .D .d4 { background-size: 2px 2px; image-rendering: pixelated; }
+  .D { background-color: transparent; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23000'/%3E%3Crect x='1' width='1' height='1' fill='%23555'/%3E%3Crect y='1' width='1' height='1' fill='%23555'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23000'/%3E%3C/svg%3E"); }
+  .D .tb .ins { color: #fff; font-weight: 500; }
+  .D .sum { border: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .D .card.warn { border: 0; padding: 10px 12px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23aaa'/%3E%3C/svg%3E"); }
+  .D .card.warn .cd { color: #000; }
+  .D .fd { border: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .D .dl { color: #000; border: 0; border-radius: 4px; padding: 2px 6px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .D .lbl.inv { border-radius: 6px; }
+  .D .ls.now { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); border-radius: 6px; border-bottom-color: transparent; padding: 0 4px; margin: 0 -4px; }
+  .D .foot .pill { border: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+
+  /* ---- Direction B + dithered greys: only the forecast tiles and warning cards ---- */
+  .BD .fd, .BD .card.warn { background-size: 2px 2px; image-rendering: pixelated; }
+  .BD .fd { border: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .BD .fd .v span { color: #000; font-weight: 500; }
+  .BD .card.warn { border: 0; padding: 10px 12px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23aaa'/%3E%3C/svg%3E"); }
+  .BD .card.warn .cd { color: #000; }
+</style>
+</head>
+<body>
+<main>
+<h1>tablica: UI redesign mockups</h1>
+<p class="note">Each screen is 800×480 and uses only the panel's four greys (#000, #555, #aaa, #fff), with Inter. Real data from the README screenshots.
+Both directions share the same building blocks: section labels with a count, small rounded tags, a black bar beside today's events, light grey row rules,
+tabular figures. Black always means "act now" (overdue, outage, substitution); grey means secondary. They differ only in the frame around them.</p>
+
+<!-- ============================ ICON DEFS (inline per use) ============================ -->
+
+<h2>Today</h2>
+<div class="pair">
+  <figure><div class="frame"><img src="../../images/family-morning.png" alt=""></div><figcaption>Family, current</figcaption></figure>
+  <figure><div class="frame"><img src="../../images/homelab-calm.png" alt=""></div><figcaption>Homelab, current</figcaption></figure>
+</div>
+
+<!-- ======================================================================================= -->
+<h2>Direction A: "Panels"</h2>
+<p class="note">Closest to TRMNL's own plugins and mashups: white rounded panels on a black bezel, and one title bar along the bottom holding the date and the weather,
+the same on both dashboards. Dropping the 64px grey header gives the columns about 24px more height. The heaviest ink of the two.</p>
+<div class="pair">
+
+<!-- A / family morning -->
+<figure><div class="frame"><div class="scr A">
+  <div class="grid">
+    <div class="p" style="width: 268px;">
+      <div class="lbl">Dzisiaj <span class="n">2</span></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Pływanie (Kid 1)</div><div class="tm">16:30–17:30</div></div><div class="sub">Pływalnia Polna</div></div></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Wywiadówka</div><div class="tm">18:00–19:30</div></div><div class="sub">SP 12, sala 21</div></div></div>
+      <div class="lbl sp">Następne dni</div>
+      <div class="dl">Jutro</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Babcia - urodziny</div><div class="tm">cały dzień</div></div></div></div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Pianino (Kid 2)</div><div class="tm">17:15–18:15</div></div></div></div>
+      <div class="dl">pt. 27</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Kino</div><div class="tm">19:00–21:00</div></div></div></div>
+    </div>
+    <div class="p" style="width: 254px;">
+      <div class="kh"><div class="k">Kid 1</div><div class="pill inv big">Dziś 8:00–14:25</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls ev"><div class="r"><div class="h">8:00</div><div class="s">Matematyka</div></div><div class="e"><span class="pill">Sprawdzian</span>Ułamki</div></div>
+      <div class="ls"><div class="r"><div class="h">8:55</div><div class="s">Język polski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s x">Historia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">WF</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">Biologia</div><span class="pill inv">zast.</span></div></div>
+      <div class="ls"><div class="r"><div class="h">13:40</div><div class="s">Język angielski</div></div></div>
+      <div class="sum" style="margin-top: 10px;"><div class="sh">czw. <span class="n">8:55–13:30</span></div><div class="ss">Fizyka, Chemia, Geografia</div><div class="se">Kartkówka · Budowa atomu · Chemia</div></div>
+    </div>
+    <div class="p" style="width: 254px;">
+      <div class="kh"><div class="k">Kid 2</div><div class="pill inv big">Dziś 8:00–12:35</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls"><div class="r"><div class="h">8:00</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">8:55</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s">Język angielski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">Religia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">WF</div></div></div>
+      <div class="aft"><div class="m"></div><div class="h">17:00</div><div class="s">Zebranie z rodzicami</div></div>
+      <div class="sum" style="margin-top: 10px;"><div class="sh">czw. <span class="n">8:00–11:40</span></div><div class="ss">Ed. wczesnoszkolna ×2, Muzyka, Plastyka</div><div class="se">Wyjście do teatru</div></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div>
+    <div class="ttl">Środa, 25 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">Pochmurno · ↑6° ↓1° · deszcz 30% od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A · Family, morning</figcaption></figure>
+
+<!-- A / homelab calm -->
+<figure><div class="frame"><div class="scr A">
+  <div class="grid">
+    <div class="p" style="width: 440px; padding: 14px 18px;">
+      <div class="lbl inv">Zaległe <span class="n">1</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Wysłać umowę</div><div class="tm od">pt</div></div>
+      <div class="lbl" style="margin-top: 8px;">Dziś <span class="n">1/3</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t x"><div class="b"></div><div class="ti">Wymienić kluczyk w aucie</div></div>
+      <div class="lbl" style="margin-top: 10px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+      <div class="lbl" style="margin-top: 8px;">Wtorek</div>
+      <div class="t sm"><div class="b cl"></div><div class="ti">Miesięczny bilans</div></div>
+    </div>
+    <div class="p" style="width: 342px; padding: 14px 16px;">
+      <div class="lbl" style="margin-bottom: 10px;">Prognoza</div>
+      <div class="fc">
+        <div class="fd"><div class="d">pn</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 28h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 17 5.5 5.5 0 0 0 14 28z"/><path d="M17 34l-2 5M25 34l-2 5M33 34l-2 5"/></svg><div class="v">5° <span>2°</span></div></div>
+        <div class="fd"><div class="d">wt</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><circle cx="24" cy="24" r="8"/><path d="M24 6v4M24 38v4M6 24h4M38 24h4M11 11l3 3M34 34l3 3M11 37l3-3M34 14l3-3"/></svg><div class="v">7° <span>0°</span></div></div>
+        <div class="fd"><div class="d">śr</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><path d="M24 8v32M10 16l28 16M10 32l28-16"/></svg><div class="v">3° <span>−2°</span></div></div>
+      </div>
+      <div class="lbl" style="margin-top: 16px; margin-bottom: 2px;">Homelab</div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Internet<div class="v">13 ms</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Sieć<div class="v">21 <span>klientów</span></div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>NAS<div class="v">21/21</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Dysk<div class="bar"><i style="width: 73%;"></i></div><div class="v">73%</div></div>
+      <div class="st q"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg>Alarmy<div class="v" style="color:#555;">3</div></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div>
+    <div class="ttl">Niedziela, 29 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">Pochmurno · ↑6° ↓1° · deszcz od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A · Homelab, all good</figcaption></figure>
+
+<!-- A / homelab problems -->
+<figure><div class="frame"><div class="scr A">
+  <div class="grid">
+    <div class="p" style="width: 440px; padding: 14px 18px;">
+      <div class="lbl">Dziś <span class="n">0/7</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Podlać kwiaty</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Oddać książki</div></div>
+      <div class="more">+3 więcej</div>
+      <div class="lbl" style="margin-top: 12px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+      <div class="lbl" style="margin-top: 8px;">Wtorek</div>
+      <div class="t sm"><div class="b cl"></div><div class="ti">Miesięczny bilans</div></div>
+    </div>
+    <div class="p" style="width: 342px; padding: 14px 14px;">
+      <div class="card crit"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3Z"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg><div class="ct"><div class="ch">Internet 1 nie działa</div><div class="cd">od 14:20 · działa Internet 2</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Sieć przewodowa: problemy</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Kontenery: problem</div><div class="cd">stopped: immich_server, grafana</div></div></div>
+      <div class="foot"><span class="pill big">✓ Dysk 73%</span><span class="pill big">↑ 1</span><span class="pill big">⚠ 3 alarmy</span></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div>
+    <div class="ttl">Niedziela, 29 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">↑6° ↓1° · deszcz od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A · Homelab, problems</figcaption></figure>
+</div>
+
+<!-- ======================================================================================= -->
+<h2>Direction A + dithered greys</h2>
+<p class="note">Same as A, plus three dot-pattern greys made only of the screen's real greys: a dark one (black and dark grey) for the frame,
+and two light ones (white with light-grey dots) instead of outlines: the next-day summary, forecast tiles, day labels, warning cards and the footer tags.
+The light highlight on 8:55 shows how the lesson in progress could be marked (not something the dashboard does today).
+Patterns are pixel-exact; view at 100% zoom, or zoom in to see the dots.</p>
+<div class="pair">
+<!-- AD / family morning -->
+<figure><div class="frame"><div class="scr A D">
+  <div class="grid">
+    <div class="p" style="width: 268px;">
+      <div class="lbl">Dzisiaj <span class="n">2</span></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Pływanie (Kid 1)</div><div class="tm">16:30–17:30</div></div><div class="sub">Pływalnia Polna</div></div></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Wywiadówka</div><div class="tm">18:00–19:30</div></div><div class="sub">SP 12, sala 21</div></div></div>
+      <div class="lbl sp">Następne dni</div>
+      <div class="dl">Jutro</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Babcia - urodziny</div><div class="tm">cały dzień</div></div></div></div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Pianino (Kid 2)</div><div class="tm">17:15–18:15</div></div></div></div>
+      <div class="dl">pt. 27</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Kino</div><div class="tm">19:00–21:00</div></div></div></div>
+    </div>
+    <div class="p" style="width: 254px;">
+      <div class="kh"><div class="k">Kid 1</div><div class="pill inv big">Dziś 8:00–14:25</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls ev"><div class="r"><div class="h">8:00</div><div class="s">Matematyka</div></div><div class="e"><span class="pill">Sprawdzian</span>Ułamki</div></div>
+      <div class="ls now"><div class="r"><div class="h">8:55</div><div class="s">Język polski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s x">Historia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">WF</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">Biologia</div><span class="pill inv">zast.</span></div></div>
+      <div class="ls"><div class="r"><div class="h">13:40</div><div class="s">Język angielski</div></div></div>
+      <div class="sum" style="margin-top: 10px;"><div class="sh">czw. <span class="n">8:55–13:30</span></div><div class="ss">Fizyka, Chemia, Geografia</div><div class="se">Kartkówka · Budowa atomu · Chemia</div></div>
+    </div>
+    <div class="p" style="width: 254px;">
+      <div class="kh"><div class="k">Kid 2</div><div class="pill inv big">Dziś 8:00–12:35</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls"><div class="r"><div class="h">8:00</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">8:55</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s">Język angielski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">Religia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">WF</div></div></div>
+      <div class="aft"><div class="m"></div><div class="h">17:00</div><div class="s">Zebranie z rodzicami</div></div>
+      <div class="sum" style="margin-top: 10px;"><div class="sh">czw. <span class="n">8:00–11:40</span></div><div class="ss">Ed. wczesnoszkolna ×2, Muzyka, Plastyka</div><div class="se">Wyjście do teatru</div></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div>
+    <div class="ttl">Środa, 25 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">Pochmurno · ↑6° ↓1° · deszcz 30% od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A + dither · Family, morning</figcaption></figure>
+
+<!-- AD / homelab calm -->
+<figure><div class="frame"><div class="scr A D">
+  <div class="grid">
+    <div class="p" style="width: 440px; padding: 14px 18px;">
+      <div class="lbl inv">Zaległe <span class="n">1</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Wysłać umowę</div><div class="tm od">pt</div></div>
+      <div class="lbl" style="margin-top: 8px;">Dziś <span class="n">1/3</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t x"><div class="b"></div><div class="ti">Wymienić kluczyk w aucie</div></div>
+      <div class="lbl" style="margin-top: 10px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+      <div class="lbl" style="margin-top: 8px;">Wtorek</div>
+      <div class="t sm"><div class="b cl"></div><div class="ti">Miesięczny bilans</div></div>
+    </div>
+    <div class="p" style="width: 342px; padding: 14px 16px;">
+      <div class="lbl" style="margin-bottom: 10px;">Prognoza</div>
+      <div class="fc">
+        <div class="fd"><div class="d">pn</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 28h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 17 5.5 5.5 0 0 0 14 28z"/><path d="M17 34l-2 5M25 34l-2 5M33 34l-2 5"/></svg><div class="v">5° <span>2°</span></div></div>
+        <div class="fd"><div class="d">wt</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><circle cx="24" cy="24" r="8"/><path d="M24 6v4M24 38v4M6 24h4M38 24h4M11 11l3 3M34 34l3 3M11 37l3-3M34 14l3-3"/></svg><div class="v">7° <span>0°</span></div></div>
+        <div class="fd"><div class="d">śr</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><path d="M24 8v32M10 16l28 16M10 32l28-16"/></svg><div class="v">3° <span>−2°</span></div></div>
+      </div>
+      <div class="lbl" style="margin-top: 16px; margin-bottom: 2px;">Homelab</div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Internet<div class="v">13 ms</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Sieć<div class="v">21 <span>klientów</span></div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>NAS<div class="v">21/21</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Dysk<div class="bar"><i style="width: 73%;"></i></div><div class="v">73%</div></div>
+      <div class="st q"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg>Alarmy<div class="v" style="color:#555;">3</div></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div>
+    <div class="ttl">Niedziela, 29 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">Pochmurno · ↑6° ↓1° · deszcz od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A + dither · Homelab, all good</figcaption></figure>
+
+<!-- AD / homelab problems -->
+<figure><div class="frame"><div class="scr A D">
+  <div class="grid">
+    <div class="p" style="width: 440px; padding: 14px 18px;">
+      <div class="lbl">Dziś <span class="n">0/7</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Podlać kwiaty</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Oddać książki</div></div>
+      <div class="more">+3 więcej</div>
+      <div class="lbl" style="margin-top: 12px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+      <div class="lbl" style="margin-top: 8px;">Wtorek</div>
+      <div class="t sm"><div class="b cl"></div><div class="ti">Miesięczny bilans</div></div>
+    </div>
+    <div class="p" style="width: 342px; padding: 14px 14px;">
+      <div class="card crit"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3Z"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg><div class="ct"><div class="ch">Internet 1 nie działa</div><div class="cd">od 14:20 · działa Internet 2</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Sieć przewodowa: problemy</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Kontenery: problem</div><div class="cd">stopped: immich_server, grafana</div></div></div>
+      <div class="foot"><span class="pill big">✓ Dysk 73%</span><span class="pill big">↑ 1</span><span class="pill big">⚠ 3 alarmy</span></div>
+    </div>
+  </div>
+  <div class="tb">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></div>
+    <div class="ttl">Niedziela, 29 listopada</div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div><div class="ins">↑6° ↓1° · deszcz od 15:00</div>
+    </div>
+  </div>
+</div></div><figcaption>A + dither · Homelab, problems</figcaption></figure>
+</div>
+
+</div>
+
+<!-- ======================================================================================= -->
+<h2>Direction B: "Open"</h2>
+<p class="note">Lighter and calmer: a white header across the top with the date and the weather (the same header on both dashboards), columns divided by thin grey
+rules, no boxes around the columns. The grey header fill and grey day bars are gone. Closer to today's layout, so less to relearn.</p>
+<div class="pair">
+
+<!-- B / family morning -->
+<figure><div class="frame"><div class="scr B">
+  <div class="hd">
+    <div class="dt">Środa, <span>25 listopada</span></div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div>
+      <div class="wt"><div class="c">Pochmurno</div><div class="d">↑6° ↓1° · deszcz 30% od 15:00</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="p" style="width: 276px;">
+      <div class="lbl">Dzisiaj <span class="n">2</span></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Pływanie (Kid 1)</div><div class="tm">16:30–17:30</div></div><div class="sub">Pływalnia Polna</div></div></div>
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">Wywiadówka</div><div class="tm">18:00–19:30</div></div><div class="sub">SP 12, sala 21</div></div></div>
+      <div class="lbl sp">Następne dni</div>
+      <div class="dl">Jutro</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Babcia - urodziny</div><div class="tm">cały dzień</div></div></div></div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Pianino (Kid 2)</div><div class="tm">17:15–18:15</div></div></div></div>
+      <div class="dl">pt. 27</div>
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">Kino</div><div class="tm">19:00–21:00</div></div></div></div>
+    </div>
+    <div class="p" style="width: 262px;">
+      <div class="kh"><div class="k">Kid 1</div><div class="pill inv big">Dziś 8:00–14:25</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls ev"><div class="r"><div class="h">8:00</div><div class="s">Matematyka</div></div><div class="e"><span class="pill">Sprawdzian</span>Ułamki</div></div>
+      <div class="ls"><div class="r"><div class="h">8:55</div><div class="s">Język polski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s x">Historia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">WF</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">Biologia</div><span class="pill inv">zast.</span></div></div>
+      <div class="ls"><div class="r"><div class="h">13:40</div><div class="s">Język angielski</div></div></div>
+      <div class="sum" style="margin-top: 8px;"><div class="sh">czw. <span class="n">8:55–13:30</span></div><div class="ss">Fizyka, Chemia, Geografia</div><div class="se">Kartkówka · Budowa atomu · Chemia</div></div>
+    </div>
+    <div class="p" style="width: 262px;">
+      <div class="kh"><div class="k">Kid 2</div><div class="pill inv big">Dziś 8:00–12:35</div></div>
+      <div style="height: 4px; border-bottom: 2px solid #000; flex-shrink: 0;"></div>
+      <div class="ls"><div class="r"><div class="h">8:00</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">8:55</div><div class="s">Ed. wczesnoszkolna</div></div></div>
+      <div class="ls"><div class="r"><div class="h">9:50</div><div class="s">Język angielski</div></div></div>
+      <div class="ls"><div class="r"><div class="h">10:55</div><div class="s">Religia</div></div></div>
+      <div class="ls"><div class="r"><div class="h">11:50</div><div class="s">WF</div></div></div>
+      <div class="aft"><div class="m"></div><div class="h">17:00</div><div class="s">Zebranie z rodzicami</div></div>
+      <div class="sum" style="margin-top: 8px;"><div class="sh">czw. <span class="n">8:00–11:40</span></div><div class="ss">Ed. wczesnoszkolna ×2, Muzyka, Plastyka</div><div class="se">Wyjście do teatru</div></div>
+    </div>
+  </div>
+</div></div><figcaption>B · Family, morning</figcaption></figure>
+
+<!-- B / homelab calm -->
+<figure><div class="frame"><div class="scr B">
+  <div class="hd">
+    <div class="dt">Niedziela, <span>29 listopada</span></div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div>
+      <div class="wt"><div class="c">Pochmurno</div><div class="d">↑6° ↓1° · deszcz od 15:00</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="p" style="width: 450px; padding: 12px 20px;">
+      <div class="lbl inv">Zaległe <span class="n">1</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Wysłać umowę</div><div class="tm od">pt</div></div>
+      <div class="lbl" style="margin-top: 6px;">Dziś <span class="n">1/3</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t x"><div class="b"></div><div class="ti">Wymienić kluczyk w aucie</div></div>
+      <div class="lbl" style="margin-top: 8px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+    </div>
+    <div class="p" style="width: 350px; padding: 12px 18px;">
+      <div class="lbl" style="margin-bottom: 8px;">Prognoza</div>
+      <div class="fc">
+        <div class="fd"><div class="d">pn</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 28h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 17 5.5 5.5 0 0 0 14 28z"/><path d="M17 34l-2 5M25 34l-2 5M33 34l-2 5"/></svg><div class="v">5° <span>2°</span></div></div>
+        <div class="fd"><div class="d">wt</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><circle cx="24" cy="24" r="8"/><path d="M24 6v4M24 38v4M6 24h4M38 24h4M11 11l3 3M34 34l3 3M11 37l3-3M34 14l3-3"/></svg><div class="v">7° <span>0°</span></div></div>
+        <div class="fd"><div class="d">śr</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><path d="M24 8v32M10 16l28 16M10 32l28-16"/></svg><div class="v">3° <span>−2°</span></div></div>
+      </div>
+      <div class="lbl" style="margin-top: 12px; margin-bottom: 0;">Homelab</div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Internet<div class="v">13 ms</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Sieć<div class="v">21 <span>klientów</span></div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>NAS<div class="v">21/21</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Dysk<div class="bar"><i style="width: 73%;"></i></div><div class="v">73%</div></div>
+      <div class="st q"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg>Alarmy<div class="v" style="color:#555;">3</div></div>
+    </div>
+  </div>
+</div></div><figcaption>B · Homelab, all good</figcaption></figure>
+
+<!-- B / homelab problems -->
+<figure><div class="frame"><div class="scr B">
+  <div class="hd">
+    <div class="dt">Niedziela, <span>29 listopada</span></div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div>
+      <div class="wt"><div class="c">Pochmurno</div><div class="d">↑6° ↓1° · deszcz od 15:00</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="p" style="width: 450px; padding: 12px 20px;">
+      <div class="lbl">Dziś <span class="n">0/7</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Podlać kwiaty</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Oddać książki</div></div>
+      <div class="more">+3 więcej</div>
+      <div class="lbl" style="margin-top: 10px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+    </div>
+    <div class="p" style="width: 350px; padding: 14px 16px;">
+      <div class="card crit"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3Z"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg><div class="ct"><div class="ch">Internet 1 nie działa</div><div class="cd">od 14:20 · działa Internet 2</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Sieć przewodowa: problemy</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Kontenery: problem</div><div class="cd">stopped: immich_server, grafana</div></div></div>
+      <div class="foot"><span class="pill big">✓ Dysk 73%</span><span class="pill big">↑ 1</span><span class="pill big">⚠ 3 alarmy</span></div>
+    </div>
+  </div>
+</div></div><figcaption>B · Homelab, problems</figcaption></figure>
+</div>
+
+<!-- ======================================================================================= -->
+<h2>Direction B + dithered greys (chosen)</h2>
+<p class="note">Direction B with two dot-pattern fills from Direction A + dither: a light one (about 92% white) behind the forecast tiles, and a slightly darker one
+(about 83% white) behind warning cards, replacing their outlines. Outages stay solid black. Text on a patterned fill is black, never grey.
+The family dashboard is unchanged from B.</p>
+<div class="pair">
+<!-- BD / homelab calm -->
+<figure><div class="frame"><div class="scr B BD">
+  <div class="hd">
+    <div class="dt">Niedziela, <span>29 listopada</span></div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div>
+      <div class="wt"><div class="c">Pochmurno</div><div class="d">↑6° ↓1° · deszcz od 15:00</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="p" style="width: 450px; padding: 12px 20px;">
+      <div class="lbl inv">Zaległe <span class="n">1</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Wysłać umowę</div><div class="tm od">pt</div></div>
+      <div class="lbl" style="margin-top: 6px;">Dziś <span class="n">1/3</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t x"><div class="b"></div><div class="ti">Wymienić kluczyk w aucie</div></div>
+      <div class="lbl" style="margin-top: 8px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+    </div>
+    <div class="p" style="width: 350px; padding: 12px 18px;">
+      <div class="lbl" style="margin-bottom: 8px;">Prognoza</div>
+      <div class="fc">
+        <div class="fd"><div class="d">pn</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 28h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 17 5.5 5.5 0 0 0 14 28z"/><path d="M17 34l-2 5M25 34l-2 5M33 34l-2 5"/></svg><div class="v">5° <span>2°</span></div></div>
+        <div class="fd"><div class="d">wt</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><circle cx="24" cy="24" r="8"/><path d="M24 6v4M24 38v4M6 24h4M38 24h4M11 11l3 3M34 34l3 3M11 37l3-3M34 14l3-3"/></svg><div class="v">7° <span>0°</span></div></div>
+        <div class="fd"><div class="d">śr</div><svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round"><path d="M24 8v32M10 16l28 16M10 32l28-16"/></svg><div class="v">3° <span>−2°</span></div></div>
+      </div>
+      <div class="lbl" style="margin-top: 12px; margin-bottom: 0;">Homelab</div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Internet<div class="v">13 ms</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Sieć<div class="v">21 <span>klientów</span></div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>NAS<div class="v">21/21</div></div>
+      <div class="st"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Dysk<div class="bar"><i style="width: 73%;"></i></div><div class="v">73%</div></div>
+      <div class="st q"><svg class="ok" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg>Alarmy<div class="v" style="color:#555;">3</div></div>
+    </div>
+  </div>
+</div></div><figcaption>B + dither · Homelab, all good</figcaption></figure>
+
+<!-- BD / homelab problems -->
+<figure><div class="frame"><div class="scr B BD">
+  <div class="hd">
+    <div class="dt">Niedziela, <span>29 listopada</span></div>
+    <div class="wx">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 6)"><path d="M14 30h20a7 7 0 0 0 .8-13.95A10 10 0 0 0 15.5 19 5.5 5.5 0 0 0 14 30z"/></g></svg>
+      <div class="tp">4°</div>
+      <div class="wt"><div class="c">Pochmurno</div><div class="d">↑6° ↓1° · deszcz od 15:00</div></div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="p" style="width: 450px; padding: 12px 20px;">
+      <div class="lbl">Dziś <span class="n">0/7</span></div>
+      <div class="t"><div class="b"></div><div class="ti">Zgłoszenie do księgowej</div><div class="tm">18:00</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Zaplanować płatności</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Podlać kwiaty</div></div>
+      <div class="t"><div class="b"></div><div class="ti">Oddać książki</div></div>
+      <div class="more">+3 więcej</div>
+      <div class="lbl" style="margin-top: 10px;">Jutro</div>
+      <div class="t sm"><div class="b"></div><div class="ti">Wystawić fakturę</div><div class="tm">10:00</div></div>
+      <div class="t sm"><div class="b"></div><div class="ti">Zamówić kawę</div></div>
+    </div>
+    <div class="p" style="width: 350px; padding: 14px 16px;">
+      <div class="card crit"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3Z"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg><div class="ct"><div class="ch">Internet 1 nie działa</div><div class="cd">od 14:20 · działa Internet 2</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Sieć przewodowa: problemy</div></div></div>
+      <div class="card warn"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v5M12 18v.5"/></svg><div class="ct"><div class="ch">Kontenery: problem</div><div class="cd">stopped: immich_server, grafana</div></div></div>
+      <div class="foot"><span class="pill big">✓ Dysk 73%</span><span class="pill big">↑ 1</span><span class="pill big">⚠ 3 alarmy</span></div>
+    </div>
+  </div>
+</div></div><figcaption>B + dither · Homelab, problems</figcaption></figure>
+</div>
+
+</main>
+</body>
+</html>
