@@ -49,13 +49,11 @@ fn weekday_idx(d: NaiveDate) -> usize {
     d.weekday().num_days_from_monday() as usize
 }
 
-/// "Niedziela, 29 listopada"
-pub fn date_header(d: NaiveDate) -> String {
-    format!(
-        "{}, {} {}",
-        weekday_long(d),
-        d.day(),
-        MONTHS_GENITIVE[d.month0() as usize]
+/// The header's two date parts: ("Niedziela,", "29 listopada").
+pub fn date_parts(d: NaiveDate) -> (String, String) {
+    (
+        format!("{},", weekday_long(d)),
+        format!("{} {}", d.day(), MONTHS_GENITIVE[d.month0() as usize]),
     )
 }
 
@@ -117,6 +115,7 @@ pub fn tasks_stale(at: DateTime<Tz>, today: NaiveDate) -> String {
 
 /// The label above the calm state's status rows.
 pub const HOMELAB_LABEL: &str = "Homelab";
+pub const FORECAST_LABEL: &str = "Prognoza";
 pub const ROW_INTERNET: &str = "Internet";
 pub const ROW_NETWORK: &str = "Sieć";
 pub const ROW_NAS: &str = "NAS";
@@ -133,6 +132,7 @@ pub const ALARMS_MARK: &str = "⚠";
 
 pub const UNIFI_NO_DATA: &str = "UniFi: brak danych";
 pub const NAS_NO_DATA: &str = "NAS: brak danych";
+pub const WEATHER_NO_DATA: &str = "Pogoda: brak danych";
 pub const DEVICES_PROBLEM: &str = "Urządzenia: problem";
 pub const WIFI_PROBLEM: &str = "Wi-Fi: problemy";
 pub const WIRED_PROBLEM: &str = "Sieć przewodowa: problemy";
@@ -314,11 +314,6 @@ pub fn high_low(max: f32, min: f32) -> String {
     format!("↑{} ↓{}", temp(max), temp(min))
 }
 
-/// "5° / 2°"
-pub fn forecast_high_low(max: f32, min: f32) -> String {
-    format!("{} / {}", temp(max), temp(min))
-}
-
 /// "Pochmurno"
 pub fn condition(c: Condition) -> &'static str {
     match c {
@@ -329,19 +324,6 @@ pub fn condition(c: Condition) -> &'static str {
         Condition::Rain => "Deszcz",
         Condition::Snow => "Śnieg",
         Condition::Storm => "Burza",
-    }
-}
-
-/// One word for a forecast box: "deszcz".
-pub fn forecast_word(c: Condition) -> &'static str {
-    match c {
-        Condition::Clear => "słońce",
-        Condition::PartlyCloudy => "przejaśn.",
-        Condition::Cloudy => "chmury",
-        Condition::Fog => "mgła",
-        Condition::Rain => "deszcz",
-        Condition::Snow => "śnieg",
-        Condition::Storm => "burza",
     }
 }
 

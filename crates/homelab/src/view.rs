@@ -4,6 +4,7 @@ use chrono::DateTime;
 use chrono_tz::Tz;
 use serde::Serialize;
 use tablica_core::cache::Stamped;
+use tablica_core::header::Header;
 use tablica_weather::Weather;
 
 use crate::config::HomelabConfig;
@@ -13,15 +14,18 @@ use crate::tasks_view::{TaskColumn, build_tasks};
 use crate::text;
 use crate::twydo::TwydoSnapshot;
 use crate::unifi::UnifiSnapshot;
+use crate::weather_view::weather_parts;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct HomelabView {
     /// Set, and nothing else, when there is no `[homelab]` section.
     pub placeholder: Option<String>,
+    /// The shared header; `None` only with the placeholder.
+    pub header: Option<Header>,
     /// `None` when Twydo is not configured.
     pub tasks: Option<TaskColumn>,
-    /// `None` when no health source or weather is configured and Twydo needs
-    /// no attention.
+    /// `None` when no health source is configured, there is no forecast to
+    /// show and Twydo needs no attention.
     pub right: Option<RightColumn>,
 }
 
@@ -45,6 +49,7 @@ pub fn build(
     let Some(cfg) = cfg else {
         return HomelabView {
             placeholder: Some(text::HOMELAB_PLACEHOLDER.to_string()),
+            header: None,
             tasks: None,
             right: None,
         };
@@ -53,22 +58,34 @@ pub fn build(
     let twydo_sync = twydo
         .flatten()
         .and_then(|s| s.data.sync_attention.as_deref());
+    let weather = weather_parts(cfg.weather.is_some(), inputs.weather, now);
+    let (weekday, rest) = text::date_parts(now.date_naive());
     let health = HealthInputs {
         now,
-        weather: cfg.weather.and(inputs.weather),
         unifi: cfg.unifi.as_ref().map(|_| inputs.unifi),
         synology: cfg.synology.as_ref().map(|_| inputs.synology),
         twydo_sync,
     };
+    // Weather alone earns the column only with forecast tiles to show; its
+    // notes live in the header.
     let any_right = cfg.unifi.is_some()
         || cfg.synology.is_some()
-        || cfg.weather.is_some()
+        || !weather.forecast.is_empty()
         || twydo_sync.is_some();
     HomelabView {
         placeholder: None,
+        header: Some(Header {
+            weekday,
+            rest,
+            weather: weather.header,
+            note: weather.note,
+        }),
         // Without a right column, the tasks take the full width.
         tasks: twydo.map(|t| build_tasks(t, now, !any_right)),
-        right: any_right.then(|| build_right(&health)),
+        right: any_right.then(|| RightColumn {
+            forecast: weather.forecast,
+            ..build_right(&health)
+        }),
     }
 }
 
@@ -135,6 +152,7 @@ mod tests {
             v,
             HomelabView {
                 placeholder: Some("Homelab: wkrótce".into()),
+                header: None,
                 tasks: None,
                 right: None,
             }
@@ -149,7 +167,7 @@ mod tests {
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
         assert!(right.calm);
-        assert!(right.weather.is_some());
+        assert_eq!(right.forecast.len(), 3);
         assert_eq!(right.rows.len(), 5);
     }
 
@@ -166,7 +184,7 @@ mod tests {
             ..empty_config()
         };
         let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
-        assert!(right.weather.is_none());
+        assert!(right.forecast.is_empty());
         let labels: Vec<&str> = right.rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, ["NAS", "Dysk"]);
     }
@@ -216,9 +234,72 @@ mod tests {
         let v = build(now(), Some(&sample_config()), c.inputs());
         let j = serde_json::to_value(&v).unwrap();
         assert_eq!(j["right"]["rows"][0]["value"], "13 ms");
-        assert_eq!(j["right"]["weather"]["icon"], "cloudy");
+        assert_eq!(j["header"]["weather"]["icon"], "cloudy");
+        assert_eq!(j["right"]["forecast"][0]["icon"], "rain");
         assert_eq!(j["right"]["label"], "Homelab");
         assert_eq!(j["tasks"]["overdue"]["count"], "1");
-        assert_eq!(j["tasks"]["date"], "Niedziela, 29 listopada");
+        assert_eq!(j["header"]["weekday"], "Niedziela,");
+    }
+    #[test]
+    fn header_carries_the_date_and_current_weather() {
+        let c = Caches::new();
+        let h = build(now(), Some(&sample_config()), c.inputs())
+            .header
+            .unwrap();
+        assert_eq!(
+            (h.weekday.as_str(), h.rest.as_str()),
+            ("Niedziela,", "29 listopada")
+        );
+        let w = h.weather.unwrap();
+        assert_eq!((w.temp.as_str(), w.condition.as_str()), ("4°", "Pochmurno"));
+        assert_eq!(w.detail.as_deref(), Some("↑6° ↓1° · deszcz od 15:00"));
+        assert_eq!(h.note, None);
+    }
+
+    #[test]
+    fn full_width_tasks_keep_the_header() {
+        let c = Caches::new();
+        let cfg = HomelabConfig {
+            twydo: sample_config().twydo,
+            ..empty_config()
+        };
+        let v = build(now(), Some(&cfg), c.inputs());
+        assert!(v.right.is_none());
+        let h = v.header.unwrap();
+        assert_eq!(h.rest, "29 listopada");
+        assert_eq!((h.weather, h.note), (None, None));
+    }
+
+    #[test]
+    fn health_only_view_has_a_header() {
+        let c = Caches::new();
+        let cfg = HomelabConfig {
+            twydo: None,
+            ..sample_config()
+        };
+        let v = build(now(), Some(&cfg), c.inputs());
+        assert!(v.tasks.is_none());
+        assert!(v.header.unwrap().weather.is_some());
+    }
+    #[test]
+    fn unavailable_weather_alone_leaves_no_right_column() {
+        let c = Caches::new();
+        let cfg = HomelabConfig {
+            twydo: sample_config().twydo,
+            weather: sample_config().weather,
+            ..empty_config()
+        };
+        let mut inputs = c.inputs();
+        inputs.weather = None;
+        let v = build(now(), Some(&cfg), inputs);
+        assert_eq!(v.right, None);
+        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), true)));
+        assert_eq!(
+            v.header.unwrap().note.as_deref(),
+            Some(text::WEATHER_NO_DATA)
+        );
+        // With the forecast to show, the column is back.
+        let v = build(now(), Some(&cfg), c.inputs());
+        assert_eq!(v.right.unwrap().forecast.len(), 3);
     }
 }

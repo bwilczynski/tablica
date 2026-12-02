@@ -14,13 +14,14 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::config::{HomelabConfig, SynologyConfig, TwydoConfig, UnifiConfig};
-use crate::health_view::{SourceInput, WEATHER_STALE_AFTER};
+use crate::health_view::SourceInput;
 use crate::synology::{self, SynologySnapshot};
 use crate::tasks_view::{TWYDO_EVERY, TWYDO_STALE_AFTER};
 use crate::twydo::TwydoSnapshot;
 use crate::twydo::client::fetch_snapshot;
 use crate::unifi::{self, UnifiSnapshot};
 use crate::view::{self, ViewInputs};
+use crate::weather_view::WEATHER_STALE_AFTER;
 use tablica_core::cache::{SourceCache, source_health};
 use tablica_core::dashboard::{Dashboard, SourceState, View};
 use tablica_core::diagnostics::{Row, Section, source_row};

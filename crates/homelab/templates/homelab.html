@@ -1,44 +1,44 @@
 <style>
-  * { box-sizing: border-box; }
-  .root { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; display: flex; overflow: hidden; }
+{% include "shared/styles.css.html" %}
   .center { align-items: center; justify-content: center; }
   .msg { font-size: 48px; font-weight: 700; }
+  .body { display: flex; flex: 1; min-height: 0; }
 
   /* Left column. Mirrored by the constants in src/tasks_view.rs; keep them equal.
-     Heights: 404px under the date; header 32 (Zaległe: 28 + 4 margin); compact
-     row 32, two lines 56; roomy row 40, two lines 68; more 24; note 20; mug 120.
-     The top block (Zaległe, Dziś) is exactly top_px tall and clips; an empty
-     Dziś's mug (or text row) is centred in what is left of it.
-     Widths: content 403px split (450 - 2x22 padding - 3 border), 756px full;
-     checkbox 18 (roomy 22), gap 10, then the title, then with a label another
-     gap 10 and the label: 8px padding, 17px, weight 600. Titles 21px (roomy 23),
-     weight 400, line-height 24 (roomy 28), at most two lines. */
-  .L { width: 450px; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
-  .L.split { border-right: 3px solid #000; }
+     Heights: 387px under the shared header (COLUMN_PX); section label 32
+     (Zaległe: 28 + 4 margin); compact row 32, two lines 56; roomy row 40, two
+     lines 68; more 24; note 20; mug 120. The top block (Zaległe, Dziś) is
+     exactly top_px tall and clips; an empty Dziś's mug (or text row) is
+     centred in what is left of it.
+     Widths: content 406px split (450 - 2x22 padding), 756px full; checkbox 18
+     (roomy 22), gap 10, then the title, then with a label another gap 10 and
+     the label: 8px padding, 17px, weight 600; an overdue label is a black tag,
+     7px padding each side, 14px, weight 700. Titles 21px (roomy 23), weight
+     400, line-height 24 (roomy 28), at most two lines. */
+  .L { width: 450px; padding: 12px 22px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
   .L.full { width: 800px; }
-  .date { font-size: 28px; font-weight: 800; height: 34px; line-height: 34px; margin-bottom: 6px; white-space: nowrap; flex-shrink: 0; }
   .stale { font-size: 14px; color: #555; height: 20px; line-height: 20px; white-space: nowrap; flex-shrink: 0; }
   .top { display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
   .sec { display: flex; flex-direction: column; flex-shrink: 0; }
-  .dh { height: 32px; flex-shrink: 0; display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 3px; border-bottom: 2px solid #000; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
-  .dh .cnt { font-weight: 600; color: #555; text-transform: none; letter-spacing: 0; }
-  .dh.od .cnt { color: #fff; }
-  .dh.od { height: 28px; margin-top: 4px; align-items: center; padding: 0 8px; border-bottom: 0; border-radius: 3px; background: #000; color: #fff; }
+  .lbl.dh { height: 32px; align-items: flex-end; }
+  .lbl.dh.od { height: 28px; margin-top: 4px; align-items: center; }
   .t { height: 32px; flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; padding-top: 4px; font-size: 21px; line-height: 24px; }
   .t.l2 { height: 56px; }
   .t .ti { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
   .t .b { width: 18px; height: 18px; margin-top: 3px; border: 2.5px solid #000; border-radius: 9px; flex-shrink: 0; }
   .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; white-space: nowrap; }
+  .t .tm.od { background: #000; color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; padding: 0 7px; border-radius: 5px; margin-top: 1px; }
   .t.e { color: #aaa; padding-left: 28px; white-space: nowrap; }
   .roomy .t { height: 40px; padding-top: 6px; font-size: 23px; line-height: 28px; }
   .roomy .t.l2 { height: 68px; }
   .roomy .t .b { width: 22px; height: 22px; border-radius: 11px; }
+  .roomy .t .tm.od { margin-top: 3px; }
   .roomy .t.e { padding-left: 32px; }
-  .t .b.cl { border-radius: 3px; }
+  .t .b.cl { border-radius: 4px; }
   .t.x { color: #aaa; }
   .t.x .ti { text-decoration: line-through; }
   .t.x .b { border-color: #aaa; background: #aaa; }
-  .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 600; padding-left: 28px; white-space: nowrap; }
+  .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 700; padding-left: 28px; white-space: nowrap; }
   .roomy .more { padding-left: 32px; }
   .mug { height: 120px; margin: auto 0; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
   .mug svg { width: 80px; height: 80px; }
@@ -46,60 +46,60 @@
   .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
   /* Right column. */
-  .R { flex: 1; min-width: 0; height: 480px; padding: 18px 22px; display: flex; flex-direction: column; overflow: hidden; }
-  .wx { display: flex; align-items: center; gap: 8px; height: 92px; flex-shrink: 0; }
-  .ico-l { width: 48px; height: 48px; flex-shrink: 0; display: flex; }
-  .ico-l svg { width: 48px; height: 48px; }
-  .wx .temp { width: 112px; flex-shrink: 0; text-align: center; font-size: 46px; font-weight: 800; letter-spacing: -2px; white-space: nowrap; }
-  .wx .wt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .wx .desc { font-size: 18px; line-height: 20px; font-weight: 600; }
-  .wx .sub { font-size: 15px; line-height: 16px; color: #555; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fc { display: flex; gap: 8px; margin-top: 10px; }
-  .fd { flex: 1; min-width: 0; border: 2px solid #aaa; border-radius: 6px; padding: 3px 0; font-size: 15px; display: flex; flex-direction: column; align-items: center; }
-  .fd .fb { font-size: 15px; line-height: 22px; font-weight: 700; white-space: nowrap; }
-  .lbl { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #555; margin: 16px 0 4px; }
+  .R { flex: 1; min-width: 0; padding: 12px 18px; display: flex; flex-direction: column; overflow: hidden; }
+  .L + .R { border-left: 2px solid #aaa; }
+  .fc { display: flex; gap: 8px; margin-top: 8px; flex-shrink: 0; }
+  .fd { flex: 1; min-width: 0; border-radius: 8px; padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+  .fd .d { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
+  .fd .fi { width: 30px; height: 30px; display: flex; }
+  .fd .fi svg { width: 30px; height: 30px; }
+  .fd .v { font-size: 16px; font-weight: 800; white-space: nowrap; }
+  .fd .v span { font-weight: 500; }
+  .lbl.sp { margin-top: 12px; }
   /* The note is fitted last: label, bar and value keep their width, and .v
      cuts what is left of its note. */
-  .row { display: flex; align-items: center; gap: 10px; font-size: 19px; height: 31px; white-space: nowrap; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 18px; height: 33px; white-space: nowrap; border-bottom: 1px solid #aaa; flex-shrink: 0; }
+  .row:last-child { border-bottom: 0; }
   .row .lb { flex-shrink: 0; }
-  .row .v { margin-left: auto; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .row .v.ab { margin-left: 8px; }
+  .row .v { margin-left: auto; font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .row .v.ab { margin-left: 4px; }
   .row .v .n, .chips .n { font-weight: 400; }
   .row.q { color: #555; }
-  .bar { width: 90px; height: 12px; border: 2px solid #000; margin-left: auto; display: flex; flex-shrink: 0; }
-  .bar .fill { height: 8px; background: #000; }
-  .wxs { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; border-bottom: 2px solid #000; padding-bottom: 10px; white-space: nowrap; flex-shrink: 0; }
-  .ico-s { width: 30px; height: 30px; flex-shrink: 0; display: flex; }
-  .ico-s svg { width: 30px; height: 30px; }
-  .wxs .sm { font-weight: 400; color: #555; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .prob { background: #000; color: #fff; border-radius: 6px; padding: 10px 12px; margin-top: 10px; display: flex; gap: 10px; flex-shrink: 0; }
-  .prob.warn { background: #aaa; color: #000; }
-  .prob.nodata { background: #555; }
+  .bar { width: 90px; height: 14px; border: 2px solid #000; border-radius: 7px; margin-left: auto; padding: 2px; display: flex; flex-shrink: 0; }
+  .bar .fill { height: 6px; border-radius: 3px; background: #000; }
+  .ico-s { width: 28px; height: 28px; flex-shrink: 0; display: flex; }
+  .ico-s svg { width: 28px; height: 28px; }
+  .prob { border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: flex; gap: 11px; flex-shrink: 0; }
+  .prob:first-child { margin-top: 0; }
+  .prob.error { background: #000; color: #fff; }
+  .prob.warn { color: #000; }
+  .prob.nodata { background: #555; color: #fff; }
   .prob .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .prob .ph { font-size: 22px; font-weight: 800; }
-  .prob .pd { margin-top: 3px; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .morec { margin-top: 8px; font-size: 19px; font-weight: 800; }
-  .chips { margin-top: auto; padding-top: 10px; border-top: 2px solid #aaa; display: flex; flex-wrap: wrap; column-gap: 14px; font-size: 17px; font-weight: 600; flex-shrink: 0; }
-  .chips .c { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chips .q { color: #555; font-weight: 400; }
+  .prob .ph { font-size: 20px; line-height: 23px; font-weight: 800; }
+  .prob .pd { margin-top: 3px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .morec { margin-top: 8px; font-size: 17px; font-weight: 800; flex-shrink: 0; }
+  .chips { margin-top: auto; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+  .chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .chips .q { color: #555; border-color: #555; font-weight: 700; }
 </style>
 {%- macro section(s, overdue) %}
   <div class="sec{% if s.roomy %} roomy{% endif %}">
-  <div class="dh{% if overdue %} od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="cnt">{{ s.count }}</div>{% endif %}</div>
+  <div class="lbl dh{% if overdue %} inv od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="n">{{ s.count }}</div>{% endif %}</div>
   {%- if s.empty %}<div class="t e">—</div>{% endif %}
   {%- for r in s.rows %}
-  <div class="t{% if r.two_lines %} l2{% endif %}{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm">{{ r.right }}</div>{% endif %}</div>
+  <div class="t{% if r.two_lines %} l2{% endif %}{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm{% if overdue %} od{% endif %}">{{ r.right }}</div>{% endif %}</div>
   {%- endfor %}
   {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
   </div>
 {%- endmacro %}
 {%- if placeholder %}
-<div class="root center"><div class="msg">{{ placeholder }}</div></div>
+<div class="scr center"><div class="msg">{{ placeholder }}</div></div>
 {%- else %}
-<div class="root">
+<div class="scr">
+  {% include "shared/header.html" %}
+  <div class="body">
   {%- if tasks %}
-  <div class="L {% if right %}split{% else %}full{% endif %}">
-    <div class="date">{{ tasks.date }}</div>
+  <div class="L{% if not right %} full{% endif %}">
     {%- if tasks.note %}<div class="stale">{{ tasks.note }}</div>{% endif %}
     {%- if tasks.today %}
     <div class="top" style="height: {{ tasks.top_px }}px;">
@@ -120,41 +120,22 @@
   {%- endif %}
   {%- if right %}
   <div class="R">
-    {%- set w = right.weather %}
     {%- if right.calm %}
-    {%- if w %}
-    <div class="wx">
-      <div class="ico-l">{% include "icons/" ~ w.icon ~ ".svg" %}</div>
-      <div class="temp">{{ w.temp }}</div>
-      <div class="wt">
-        <div class="desc">{{ w.condition }}</div>
-        {%- if w.high_low %}<div class="sub">{{ w.high_low }}</div>{% endif %}
-        {%- if w.precip %}<div class="sub">{{ w.precip }}</div>{% endif %}
-        {%- if w.note %}<div class="sub">{{ w.note }}</div>{% endif %}
-      </div>
-    </div>
-    {%- if w.forecast %}
+    {%- if right.forecast %}
+    <div class="lbl">{{ right.forecast_label }}</div>
     <div class="fc">
-      {%- for f in w.forecast %}<div class="fd"><div>{{ f.label }}</div><div class="fb">{{ f.high_low }}</div><div>{{ f.word }}</div></div>{% endfor %}
+      {%- for f in right.forecast %}<div class="fd d1"><div class="d">{{ f.label }}</div><div class="fi">{% include "shared/icons/" ~ f.icon ~ ".svg" %}</div><div class="v">{{ f.high }} <span>{{ f.low }}</span></div></div>{% endfor %}
     </div>
-    {%- endif %}
     {%- endif %}
     {%- if right.rows %}
-    <div class="lbl">{{ right.label }}</div>
+    <div class="lbl{% if right.forecast %} sp{% endif %}">{{ right.label }}</div>
     {%- for r in right.rows %}
     <div class="row{% if r.quiet %} q{% endif %}"><div class="lb">{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v{% if r.bar_pct is not none %} ab{% endif %}">{{ r.value }}{% if r.note %}<span class="n">{% if r.value %} · {% endif %}{{ r.note }}</span>{% endif %}</div></div>
     {%- endfor %}
     {%- endif %}
     {%- else %}
-    {%- if w %}
-    <div class="wxs">
-      <div class="ico-s">{% include "icons/" ~ w.icon ~ ".svg" %}</div>
-      <div>{{ w.temp }}</div>
-      <div class="sm">{{ [w.high_low, w.precip, w.note] | select | join(" · ") }}</div>
-    </div>
-    {%- endif %}
     {%- for c in right.cards %}
-    <div class="prob {{ c.kind }}">
+    <div class="prob {{ c.kind }}{% if c.kind == "warn" %} d2{% endif %}">
       <div class="ico-s">{% if c.kind == "nodata" %}{% include "icons/clock.svg" %}{% elif c.kind == "warn" %}{% include "icons/warn.svg" %}{% else %}{% include "icons/error.svg" %}{% endif %}</div>
       <div class="pt"><div class="ph">{{ c.headline }}</div>{% if c.detail %}<div class="pd">{{ c.detail }}</div>{% endif %}</div>
     </div>
@@ -162,12 +143,13 @@
     {%- if right.more_cards %}<div class="morec">{{ right.more_cards }}</div>{% endif %}
     {%- if right.chips or right.counts %}
     <div class="chips">
-      {%- for c in right.chips %}<div class="c">{{ c.text }}{% if c.note %}<span class="n"> · {{ c.note }}</span>{% endif %}</div>{% endfor %}
-      {%- if right.counts %}<div class="q">{{ right.counts }}</div>{% endif %}
+      {%- for c in right.chips %}<div class="pill big">{{ c.text }}{% if c.note %}<span class="n">&nbsp;· {{ c.note }}</span>{% endif %}</div>{% endfor %}
+      {%- if right.counts %}<div class="pill big q">{{ right.counts }}</div>{% endif %}
     </div>
     {%- endif %}
     {%- endif %}
   </div>
   {%- endif %}
+  </div>
 </div>
 {%- endif %}
