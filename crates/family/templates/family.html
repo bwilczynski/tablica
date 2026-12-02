@@ -1,112 +1,114 @@
 <style>
-  * { box-sizing: border-box; }
-  .root { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; font-size: 15px; line-height: 1.25; display: flex; flex-direction: column; overflow: hidden; }
-  .hdr { background: #aaa; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #000; padding: 8px 16px; height: 64px; flex-shrink: 0; }
-  .date { font-size: 30px; font-weight: 700; }
-  .wx { display: flex; align-items: center; gap: 10px; }
-  .ico { width: 40px; height: 40px; }
-  .temp { font-size: 34px; font-weight: 700; }
-  .wxt { display: flex; flex-direction: column; }
-  .small { font-size: 12px; }
+{% include "shared/styles.css.html" %}
+  /* Family layout. Heights are mirrored by the *_PX constants in src/view.rs. */
   .body { display: flex; flex: 1; min-height: 0; }
-  .col { padding: 10px 14px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
-  .vr { border-left: 2px solid #000; }
-  .h4 { font-size: 13px; font-weight: 700; letter-spacing: 1px; border-bottom: 2px solid #000; padding-bottom: 3px; margin-bottom: 4px; }
-  .day { font-weight: 700; font-size: 14px; margin-top: 7px; margin-bottom: 2px; }
-  /* Row heights are mirrored by the *_PX constants in src/dashboards/family.rs. */
-  .cday { background: #aaa; font-weight: 700; font-size: 14px; height: 22px; line-height: 22px; margin-top: 6px; padding: 0 6px; }
-  .h4.sec { margin-top: 12px; }
-  .none { margin-top: 4px; padding-left: 6px; line-height: 24px; }
-  .ev { margin-top: 4px; padding: 0 6px; line-height: 24px; }
-  .evr { display: flex; gap: 8px; }
-  .ttl { flex: 1; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .t { font-size: 12px; white-space: nowrap; flex-shrink: 0; }
-  .loc { color: #555; font-size: 13px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .more { font-weight: 700; font-size: 14px; line-height: 19px; margin-top: 6px; padding-left: 6px; }
-  .focus { background: #aaa; color: #000; padding: 3px 6px; margin: 4px 0; font-weight: 700; }
-  /* Lesson and day-event rows grow into the column's spare height, up to 20px
-     each, which shrinks the gap at the bottom on a short day until the rows
-     reach that cap. A zero flex-basis shares the space so the rows even out at
-     one height. The view's height budget uses the unstretched heights, so
-     growth only ever takes space nothing else needs. */
-  .row { border-bottom: 1px solid #000; padding: 3px 4px; flex: 1 0 0; max-height: 46px; display: flex; flex-direction: column; justify-content: center; }
-  .compact-lessons .row { padding: 1px 4px; max-height: 42px; }
-  .row.with-event { max-height: 62px; }
-  .compact-lessons .row.with-event { max-height: 58px; }
-  .lesson-main { display: flex; align-items: center; }
-  .lesson-event { margin-left: 44px; }
-  .sep { border-top: 2px solid #000; margin-top: -1px; flex-shrink: 0; }
-  .sev { display: flex; align-items: center; flex: 1 0 0; min-height: 22px; max-height: 42px; padding: 2px 4px; font-size: 13px; line-height: 17px; border-bottom: 1px solid #000; }
-  .sev .hr { padding-top: 0; }
-  .day-events-more { margin-top: 0; line-height: 15px; font-size: 12px; flex-shrink: 0; }
-  .summary-events { font-weight: 700; line-height: 15px; overflow: hidden; flex-shrink: 0; }
-  .kid .day, .kid-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
-  .hr { width: 44px; font-size: 12px; flex-shrink: 0; padding-top: 2px; }
-  .subj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .x { text-decoration: line-through; }
-  .tag { background: #000; color: #fff; padding: 0 5px; font-weight: 700; font-size: 12px; margin-left: 6px; flex-shrink: 0; white-space: nowrap; }
+  .col { padding: 12px 16px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  .col + .col { border-left: 2px solid #aaa; }
+  .col .lbl { height: 22px; }
+  .lbl.sp { margin-top: 14px; }
+  .small { font-size: 12px; line-height: 15px; color: #555; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Calendar. */
+  .it { padding: 5px 0 4px; flex-shrink: 0; }
+  .it .c { flex: 1; min-width: 0; }
+  .it .r { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 19px; }
+  .it .ti { font-size: 15px; line-height: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .it .tm { font-size: 13px; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+  .it .sub { font-size: 12px; line-height: 16px; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .none { padding: 5px 0 4px 13px; line-height: 19px; color: #555; flex-shrink: 0; }
+  .dl { margin-top: 8px; height: 18px; font-size: 12px; line-height: 15px; font-weight: 800; color: #555; text-transform: uppercase;
+        letter-spacing: 0.06em; border-bottom: 1px solid #aaa; padding-bottom: 2px; flex-shrink: 0; white-space: nowrap; }
+  .more { font-weight: 700; font-size: 14px; line-height: 19px; margin-top: 6px; padding-left: 13px; color: #555; flex-shrink: 0; }
+
+  /* Kid column. */
+  .kh { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 26px; flex-shrink: 0; }
+  .kh .k { font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .kr { height: 4px; border-bottom: 2px solid #000; flex-shrink: 0; }
+  /* Lesson and day-event rows grow into the column's spare height, up to a
+     cap, which shrinks the gap at the bottom on a short day. A zero
+     flex-basis shares the space so the rows even out. The view's budget uses
+     the unstretched heights, so growth only takes space nothing else needs. */
+  .ls { display: flex; flex-direction: column; justify-content: center; border-bottom: 1px solid #aaa; padding: 3px 0;
+        flex: 1 0 0; min-height: 27px; max-height: 44px; }
+  /* A row with an event line adds LESSON_EVENT_PX (18) to its minimum. */
+  .ls.ev { min-height: 45px; max-height: 60px; }
+  .compact-lessons .ls { padding: 1px 0; min-height: 23px; max-height: 40px; }
+  .compact-lessons .ls.ev { min-height: 41px; max-height: 56px; }
+  .ls .r { display: flex; align-items: center; gap: 8px; height: 20px; }
+  .ls .h { width: 40px; font-size: 13px; font-weight: 600; color: #555; flex-shrink: 0; }
+  .ls .s { font-size: 16px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ls .s.x { text-decoration: line-through; color: #555; }
+  .ls .e { margin: 2px 0 0 48px; height: 16px; display: flex; align-items: center; gap: 5px; font-size: 12px; color: #555;
+           white-space: nowrap; overflow: hidden; }
+  .ls .e .pill { color: #000; height: 16px; line-height: 13px; }
+  /* Tags keep their width; descriptions shrink, cut with an ellipsis, so a
+     later event on the same lesson stays in sight. */
+  .ls .e .dt { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .aft { display: flex; align-items: center; gap: 9px; border-bottom: 1px solid #aaa; flex: 1 0 0; min-height: 26px; max-height: 40px; }
+  .aft .m { width: 4px; height: 18px; border-radius: 2px; background: #000; flex-shrink: 0; }
+  .aft .h { width: 35px; font-size: 13px; font-weight: 600; color: #555; flex-shrink: 0; }
+  .aft .s { font-size: 14px; line-height: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .day-events-more { font-size: 12px; line-height: 15px; font-weight: 700; color: #555; flex-shrink: 0; }
+  .kempty { margin-top: 8px; font-size: 15px; line-height: 19px; font-weight: 700; color: #555; flex-shrink: 0; }
+  /* Next-day summary, pinned to the bottom: 6px gap, then the outlined box. */
+  .sw { margin-top: auto; padding-top: 6px; flex-shrink: 0; }
+  .sum { border: 2px solid #aaa; border-radius: 8px; padding: 5px 8px; }
+  .sum .sh { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 16px; font-weight: 800; white-space: nowrap; }
+  .sum .sh .n { color: #555; font-weight: 700; }
+  .sum .ss { font-size: 12px; line-height: 15px; color: #555; overflow: hidden; }
+  .sum .se { font-size: 12px; line-height: 15px; font-weight: 700; overflow: hidden; }
 </style>
-<div class="root">
-  <div class="hdr">
-    <div class="date">{{ header.date }}</div>
-    <div class="wx">
-      {% if header.icon %}<div class="ico">{% include "icons/" ~ header.icon ~ ".svg" %}</div>{% endif %}
-      {% if header.temp %}<div class="temp">{{ header.temp }}</div>{% endif %}
-      <div class="wxt">
-        {% if header.condition %}<div>{{ header.condition }}</div>{% endif %}
-        {% if header.detail %}<div class="small">{{ header.detail }}</div>{% endif %}
-        {% if header.note %}<div class="small">{{ header.note }}</div>{% endif %}
-      </div>
-    </div>
-  </div>
+<div class="scr">
+  {% include "shared/header.html" %}
   <div class="body">
-    <div class="col" style="width: 280px;">
-      <div class="h4">{{ calendar.heading }}</div>
-      {% for ev in calendar.featured %}
-      <div class="ev"><div class="evr"><div class="ttl">{{ ev.title }}</div><div class="t">{{ ev.time }}</div></div>{% if ev.location %}<div class="loc">{{ ev.location }}</div>{% endif %}</div>
-      {% endfor %}
-      {% if calendar.featured_empty %}<div class="none">{{ calendar.featured_empty }}</div>{% endif %}
-      {% if calendar.week %}
-      <div class="h4 sec">{{ calendar.week.heading }}</div>
-      {% for day in calendar.week.days %}
-      <div class="cday">{{ day.label }}</div>
-      {% for ev in day.events %}
-      <div class="ev"><div class="evr"><div class="ttl">{{ ev.title }}</div><div class="t">{{ ev.time }}</div></div></div>
-      {% endfor %}
-      {% endfor %}
-      {% if calendar.week.empty %}<div class="none">{{ calendar.week.empty }}</div>{% endif %}
-      {% endif %}
-      {% if calendar.more %}<div class="more">{{ calendar.more }}</div>{% endif %}
-      {% if calendar.note %}<div class="small">{{ calendar.note }}</div>{% endif %}
+    <div class="col" style="width: 276px;">
+      <div class="lbl">{{ calendar.heading }}{% if calendar.count %}<span class="n">{{ calendar.count }}</span>{% endif %}</div>
+      {%- for ev in calendar.featured %}
+      <div class="it"><div class="m"></div><div class="c"><div class="r"><div class="ti">{{ ev.title }}</div><div class="tm">{{ ev.time }}</div></div>{% if ev.location %}<div class="sub">{{ ev.location }}</div>{% endif %}</div></div>
+      {%- endfor %}
+      {%- if calendar.featured_empty %}<div class="none">{{ calendar.featured_empty }}</div>{% endif %}
+      {%- if calendar.week %}
+      <div class="lbl sp">{{ calendar.week.heading }}</div>
+      {%- for day in calendar.week.days %}
+      <div class="dl">{{ day.label }}</div>
+      {%- for ev in day.events %}
+      <div class="it"><div class="m q"></div><div class="c"><div class="r"><div class="ti">{{ ev.title }}</div><div class="tm">{{ ev.time }}</div></div></div></div>
+      {%- endfor %}
+      {%- endfor %}
+      {%- if calendar.week.empty %}<div class="none">{{ calendar.week.empty }}</div>{% endif %}
+      {%- endif %}
+      {%- if calendar.more %}<div class="more">{{ calendar.more }}</div>{% endif %}
+      {%- if calendar.note %}<div class="small">{{ calendar.note }}</div>{% endif %}
     </div>
-    {% for kid in kids %}
-    <div class="col vr kid{% if kid.compact_lessons %} compact-lessons{% endif %}" style="width: {{ 520 // (kids | length) }}px;">
-      <div class="h4">{{ kid.label }}</div>
-      {% if kid.featured %}
-      <div class="focus">{{ kid.featured.title }}</div>
-      {% for l in kid.featured.lessons %}
-      <div class="row{% if l.events %} with-event{% endif %}">
-        <div class="lesson-main"><div class="hr">{{ l.time }}</div><div class="subj{% if l.cancelled %} x{% endif %}">{{ l.subject }}</div>{% if l.flag %}<div class="tag">{{ l.flag }}</div>{% endif %}</div>
-        {% if l.events %}<div class="loc lesson-event">{{ l.events }}</div>{% endif %}
+    {%- for kid in kids %}
+    <div class="col kid{% if kid.compact_lessons %} compact-lessons{% endif %}" style="width: {{ 524 // (kids | length) }}px;">
+      <div class="kh"><div class="k">{{ kid.label }}</div>{% if kid.featured %}<div class="pill inv big">{{ kid.featured.day }}{% if kid.featured.hours %} {{ kid.featured.hours }}{% endif %}</div>{% endif %}</div>
+      <div class="kr"></div>
+      {%- if kid.featured %}
+      {%- for l in kid.featured.lessons %}
+      <div class="ls{% if l.events %} ev{% endif %}">
+        <div class="r"><div class="h">{{ l.time }}</div><div class="s{% if l.cancelled %} x{% endif %}">{{ l.subject }}</div>{% if l.flag %}<div class="pill inv">{{ l.flag }}</div>{% endif %}</div>
+        {%- if l.events %}
+        <div class="e">{% for e in l.events %}{% if e.kind %}<div class="pill">{{ e.kind }}</div>{% endif %}{% if e.detail %}<div class="dt">{{ e.detail }}</div>{% endif %}{% endfor %}</div>
+        {%- endif %}
       </div>
-      {% endfor %}
-      {% if kid.featured.events or kid.featured.more %}
-      <div class="sep"></div>
-      {% for ev in kid.featured.events %}
-      <div class="sev"><div class="hr">{{ ev.time }}</div><div class="ttl">{{ ev.title }}</div></div>
-      {% endfor %}
-      {% if kid.featured.more %}<div class="more day-events-more">{{ kid.featured.more }}</div>{% endif %}
-      {% endif %}
-      {% endif %}
-      {% if kid.empty %}<div class="day">{{ kid.empty }}</div>{% endif %}
-      {% if kid.note %}<div class="small kid-note">{{ kid.note }}</div>{% endif %}
-      {% if kid.school_calendar_note %}<div class="small kid-note">{{ kid.school_calendar_note }}</div>{% endif %}
-      {% if kid.summary %}
-      <div class="day">{{ kid.summary.title }}</div>
-      {% if kid.summary.subjects %}<div class="small" style="line-height: 15px; line-clamp: {{ kid.summary.subject_line_limit }}; overflow: hidden; flex-shrink: 0;">{{ kid.summary.subjects }}</div>{% endif %}
-      {% if kid.summary.events %}<div class="small summary-events" style="line-clamp: {{ kid.summary.event_line_limit }};">{{ kid.summary.events }}</div>{% endif %}
-      {% endif %}
+      {%- endfor %}
+      {%- for ev in kid.featured.events %}
+      <div class="aft"><div class="m"></div><div class="h">{{ ev.time }}</div><div class="s">{{ ev.title }}</div></div>
+      {%- endfor %}
+      {%- if kid.featured.more %}<div class="day-events-more">{{ kid.featured.more }}</div>{% endif %}
+      {%- endif %}
+      {%- if kid.empty %}<div class="kempty">{{ kid.empty }}</div>{% endif %}
+      {%- if kid.note %}<div class="small">{{ kid.note }}</div>{% endif %}
+      {%- if kid.school_calendar_note %}<div class="small">{{ kid.school_calendar_note }}</div>{% endif %}
+      {%- if kid.summary %}
+      <div class="sw"><div class="sum">
+        <div class="sh"><div>{{ kid.summary.day }}</div>{% if kid.summary.hours %}<div class="n">{{ kid.summary.hours }}</div>{% endif %}</div>
+        {%- if kid.summary.subjects %}<div class="ss" style="line-clamp: {{ kid.summary.subject_line_limit }};">{{ kid.summary.subjects }}</div>{% endif %}
+        {%- if kid.summary.events %}<div class="se" style="line-clamp: {{ kid.summary.event_line_limit }};">{{ kid.summary.events }}</div>{% endif %}
+      </div></div>
+      {%- endif %}
     </div>
-    {% endfor %}
+    {%- endfor %}
   </div>
 </div>

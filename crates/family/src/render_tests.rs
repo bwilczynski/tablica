@@ -243,9 +243,13 @@ fn dir_reload_after_editing_included_svg() {
     copy_dir(&templates_dir(), tmp.path());
     let r = renderer(TemplateSource::Dir(tmp.path().to_path_buf()));
     let view = family_view(sample_view_morning());
-    // The sample's current weather is cloudy, so the header includes this icon.
-    let icon = tmp.path().join("icons/cloudy.svg");
-    assert!(icon.exists());
+    // The sample's current weather is cloudy, so the shared header includes
+    // this icon; a copy in the directory overrides core's.
+    let icon = tmp.path().join("shared/icons/cloudy.svg");
+    std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    let core_icon =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/templates/shared/icons/cloudy.svg");
+    std::fs::copy(core_icon, &icon).unwrap();
     let before = r.render("family", &view, BitDepth::Two).unwrap();
     std::fs::write(
         &icon,
@@ -301,4 +305,139 @@ fn summary_events_view() -> FamilyView {
     })
     .collect();
     crate::view::build(&sample.inputs(now))
+}
+
+// ---- Kid column rows, pixel by pixel. ----
+
+/// 8-bit grey pixels of a 2-bit render, row-major.
+fn gray(png_bytes: &[u8]) -> Vec<u8> {
+    let mut d = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    d.set_transformations(png::Transformations::EXPAND);
+    let mut r = d.read_info().unwrap();
+    let mut buf = vec![0; r.output_buffer_size().unwrap()];
+    let info = r.next_frame(&mut buf).unwrap();
+    buf.truncate(info.buffer_size());
+    buf
+}
+
+/// The y of each light-grey row rule in the first kid column: a run of
+/// #aaa pixels across x 500..520, the column's right end.
+fn kid1_rules(px: &[u8]) -> Vec<u32> {
+    (0..480u32)
+        .filter(|&y| (500..520u32).all(|x| px[(y * 800 + x) as usize] == 170))
+        .collect()
+}
+
+/// Kid 1's full day with an assessment under every lesson, a stale
+/// timetable and a failed school-calendar refresh: more rows than fit.
+fn lessons_overflow_view() -> FamilyView {
+    let now = warsaw(2026, 11, 25, 7, 0);
+    let mut sample = worst_case_inputs(now);
+    let today = date(2026, 11, 25);
+    let tt = sample.timetables[0].as_mut().unwrap();
+    tt.fetched_at = now.with_timezone(&chrono::Utc) - chrono::Duration::days(2);
+    tt.data.school_calendar_failed = true;
+    let subjects: Vec<String> = tt
+        .data
+        .days
+        .values()
+        .next()
+        .unwrap()
+        .iter()
+        .map(|l| l.subject.clone())
+        .collect();
+    tt.data.school_events = subjects
+        .into_iter()
+        .map(|subject| SchoolEvent {
+            id: None,
+            date: today,
+            title: "Kartkówka · Powtórka".into(),
+            subject: Some(subject),
+            lesson_number: None,
+            start: None,
+        })
+        .collect();
+    crate::view::build(&sample.inputs(now))
+}
+
+#[test]
+fn kid_rows_keep_their_budgeted_height_and_all_are_drawn() {
+    use crate::view::{COMPACT_LESSON_PX, DAY_EVENT_PX, LESSON_EVENT_PX, LESSON_PX};
+    let r = renderer(TemplateSource::Embedded);
+    for (name, view) in [
+        ("morning", family_preview(7)),
+        ("worst", worst_case_view()),
+        ("school-events", school_events_view()),
+        ("overflow", day_events_overflow_view()),
+        ("lessons-overflow", lessons_overflow_view()),
+    ] {
+        let kid = &view.kids[0];
+        let featured = kid.featured.as_ref().unwrap();
+        let row = if kid.compact_lessons {
+            COMPACT_LESSON_PX
+        } else {
+            LESSON_PX
+        };
+        let mut mins: Vec<u32> = featured
+            .lessons
+            .iter()
+            .map(|l| row + LESSON_EVENT_PX * u32::from(!l.events.is_empty()))
+            .collect();
+        mins.extend(featured.events.iter().map(|_| DAY_EVENT_PX));
+        let png = r
+            .render("family", &family_view(view.clone()), BitDepth::Two)
+            .unwrap();
+        let rules = kid1_rules(&gray(&png));
+        assert_eq!(rules.len(), mins.len(), "{name}: rules at {rules:?}");
+        // Each row ends at its rule; the first starts under the 2px black rule
+        // that closes the name row (69 header + 12 padding + 30 name row).
+        let mut top = 69 + 12 + 30;
+        for (i, (&y, &min)) in rules.iter().zip(&mins).enumerate() {
+            assert!(
+                y + 1 - top >= min,
+                "{name}: row {i} is {}px, budget {min}",
+                y + 1 - top
+            );
+            top = y + 1;
+        }
+        // A "+N więcej" line under the rows fits above the column's bottom.
+        if featured.more.is_some() {
+            let last = rules.last().copied().unwrap_or(top);
+            assert!(
+                last + 1 + 15 <= 480 - 12,
+                "{name}: +N line cut off below {last}"
+            );
+        }
+    }
+    let v = lessons_overflow_view();
+    assert!(
+        v.kids[0].featured.as_ref().unwrap().more.is_some(),
+        "the fixture overflows"
+    );
+}
+
+#[test]
+fn a_long_event_description_leaves_room_for_the_next_event() {
+    use crate::view::LessonEvent;
+    let long = LessonEvent {
+        kind: Some("Sprawdzian".into()),
+        detail: Some("Ułamki zwykłe i dziesiętne, działania i zadania tekstowe".into()),
+    };
+    let next = LessonEvent {
+        kind: Some("Kartkówka".into()),
+        detail: Some("Wiersz".into()),
+    };
+    let render = |events: Vec<LessonEvent>| {
+        let mut v = family_preview(7);
+        v.kids[0].featured.as_mut().unwrap().lessons[0].events = events;
+        let png = renderer(TemplateSource::Embedded)
+            .render("family", &family_view(v), BitDepth::Two)
+            .unwrap();
+        gray(&png)
+    };
+    let (one, two) = (render(vec![long.clone()]), render(vec![long, next]));
+    // Kid 1's first lesson row, under its name row.
+    let differs = (111..170u32)
+        .any(|y| (276..538u32).any(|x| one[(y * 800 + x) as usize] != two[(y * 800 + x) as usize]));
+    assert!(differs, "the second event is pushed out of sight");
 }

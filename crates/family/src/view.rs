@@ -12,40 +12,52 @@ use crate::sources::calendar::{self, CalendarEvent, EventWhen, IcsSnapshot};
 use crate::sources::librus::school_calendar::SchoolEvent;
 use crate::sources::librus::timetable::{Lesson, Timetable};
 use crate::sources::weather::{PRECIP_THRESHOLD, Weather};
-use crate::text::{Condition, pl};
+use crate::text::pl;
 use tablica_core::cache::{Stamped, is_stale};
+use tablica_core::header::{HEADER_PX, Header, HeaderWeather};
 
-// Calendar heights in px, mirroring `templates/family.html`. Rows that don't
-// fit collapse into a "+N więcej" line.
-/// Column height under the first heading: 416 − 20 padding − 25.25 `.h4`, rounded down.
-const CALENDAR_PX: u32 = 370;
-/// `.small` stale note: 12px × 1.25.
+// Heights in px, mirroring `templates/family.html` (and the shared `.lbl`
+// and header). Rows that don't fit collapse into a "+N więcej" line.
+/// Column height under the shared header: 480 − header − 2 × 12px `.col` padding.
+const BODY_PX: u32 = 480 - HEADER_PX - 24;
+/// `.col .lbl`: pinned to 22px.
+const LABEL_PX: u32 = 22;
+/// Calendar column height under its first label.
+const CALENDAR_PX: u32 = BODY_PX - LABEL_PX;
+/// `.kh` name row (26px) plus its 4px `.kr` rule.
+const KID_HEAD_PX: u32 = 30;
+/// Kid column height under its name row.
+const KID_COLUMN_PX: u32 = BODY_PX - KID_HEAD_PX;
+/// `.small` note: 12px, line-height 15px.
 const NOTE_PX: u32 = 15;
 /// `.more`: 19px line plus 6px top margin.
 const MORE_PX: u32 = 25;
-/// `.h4.sec`: 25.25px heading plus 12px top margin, rounded up.
-const SECTION_PX: u32 = 38;
-/// `.cday`: 22px band plus 6px top margin.
-const DAY_PX: u32 = 28;
-/// `.ev` and `.none`: 24px line plus 4px top margin.
+/// `.lbl.sp`: a 22px label plus 14px top margin.
+const SECTION_PX: u32 = 36;
+/// `.dl`: an 18px day label plus 8px top margin.
+const DAY_PX: u32 = 26;
+/// `.it` and `.none`: a 19px line plus 5px top and 4px bottom padding.
 const EVENT_PX: u32 = 28;
-/// `.loc`: 16px second line.
+/// `.it .sub`: 16px second line.
 const LOCATION_PX: u32 = 16;
-// The kid column shares the same height below its heading as the calendar.
-const FOCUS_PX: u32 = 33;
-const LESSON_PX: u32 = 26;
-/// Lesson rows use 1px vertical padding when the timetable includes school events.
-const COMPACT_LESSON_PX: u32 = 22;
-const LESSON_EVENT_PX: u32 = 16;
-/// `.sev`: a featured-day event that matched no lesson, pinned to 22px.
-const DAY_EVENT_PX: u32 = 22;
-/// `.sep`: 2px top border overlapping the last lesson's 1px border.
-const DAY_EVENTS_SEP_PX: u32 = 1;
+/// `.ls`: a 20px line, 3px padding above and below, 1px rule. Rows grow into
+/// spare height (see the template); the budget uses this minimum.
+pub(crate) const LESSON_PX: u32 = 27;
+/// `.compact-lessons .ls`: 1px vertical padding when the day has school events.
+pub(crate) const COMPACT_LESSON_PX: u32 = 23;
+/// `.ls .e`: a 16px tag line plus 2px top margin.
+pub(crate) const LESSON_EVENT_PX: u32 = 18;
+/// `.aft`: a featured-day event that matched no lesson, at least 26px.
+pub(crate) const DAY_EVENT_PX: u32 = 26;
 /// `.day-events-more`: the "+N więcej" line under those events.
 const DAY_EVENTS_MORE_PX: u32 = 15;
 /// Lines the summary's event line may wrap to.
 const SUMMARY_EVENT_LINES: u32 = 2;
-const SUMMARY_PX: u32 = 27;
+/// `.sum` without its text lines: 6px top margin, 2px borders and 5px padding
+/// above and below, and the 16px title line. Each text line adds `NOTE_PX`.
+const SUMMARY_PX: u32 = 36;
+/// `.kempty`: "Brak lekcji", a 19px line plus 8px top margin.
+const EMPTY_PX: u32 = 27;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FamilyView {
@@ -55,21 +67,12 @@ pub struct FamilyView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Header {
-    pub date: String,
-    pub temp: Option<String>,
-    pub condition: Option<String>,
-    /// One of `clear|partly-cloudy|cloudy|fog|rain|snow|storm`.
-    pub icon: Option<&'static str>,
-    pub detail: Option<String>,
-    /// Stale or unavailable text.
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CalendarCol {
     /// "DZISIAJ", or "JUTRO" from `switch_at` on.
     pub heading: &'static str,
+    /// How many events the featured day has, including any collapsed into
+    /// `more`; `None` when it has none.
+    pub count: Option<String>,
     /// The featured day's events in detail: time range, title and location.
     pub featured: Vec<EventLine>,
     /// Shown instead of `featured` when nothing is left that day.
@@ -117,7 +120,10 @@ pub struct KidCol {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Featured {
-    pub title: String,
+    /// "Dziś", "Jutro" or "pon.".
+    pub day: String,
+    /// "8:00–14:25".
+    pub hours: Option<String>,
     pub lessons: Vec<LessonLine>,
     /// School events of this day that matched no lesson, shown after it.
     pub events: Vec<DayEventLine>,
@@ -130,7 +136,32 @@ pub struct LessonLine {
     pub subject: String,
     pub cancelled: bool,
     pub flag: Option<String>,
-    pub events: Option<String>,
+    /// School events matched to this lesson.
+    pub events: Vec<LessonEvent>,
+}
+
+/// A school event under its lesson: the kind as a tag, then the detail.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LessonEvent {
+    pub kind: Option<String>,
+    pub detail: Option<String>,
+}
+
+impl LessonEvent {
+    /// Librus titles read "kind · description": split at the first " · ".
+    /// A title without one is plain detail, drawn without a tag.
+    pub fn from_title(title: &str) -> LessonEvent {
+        match title.split_once(" · ") {
+            Some((kind, detail)) => LessonEvent {
+                kind: Some(kind.to_string()),
+                detail: Some(detail.to_string()),
+            },
+            None => LessonEvent {
+                kind: None,
+                detail: Some(title.to_string()),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -141,7 +172,10 @@ pub struct DayEventLine {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
-    pub title: String,
+    /// "czw." or "Dziś".
+    pub day: String,
+    /// "8:55–13:30".
+    pub hours: Option<String>,
     pub subjects: Option<String>,
     pub subject_line_limit: u32,
     /// Every school event of the summary day, when that day is still ahead.
@@ -171,7 +205,7 @@ pub fn build(inputs: &FamilyInputs) -> FamilyView {
             .enumerate()
             .map(|(i, kid)| {
                 let tt = inputs.timetables.get(i).copied().flatten();
-                build_kid(&kid.label.to_uppercase(), tt, inputs)
+                build_kid(&kid.label, tt, inputs)
             })
             .collect(),
     }
@@ -188,25 +222,12 @@ fn stale_note<T>(stamped: &Stamped<T>, max_age: Duration, now: DateTime<Tz>) -> 
     })
 }
 
-fn icon(c: Condition) -> &'static str {
-    match c {
-        Condition::Clear => "clear",
-        Condition::PartlyCloudy => "partly-cloudy",
-        Condition::Cloudy => "cloudy",
-        Condition::Fog => "fog",
-        Condition::Rain => "rain",
-        Condition::Snow => "snow",
-        Condition::Storm => "storm",
-    }
-}
-
 fn build_header(inputs: &FamilyInputs, today: NaiveDate) -> Header {
+    let (weekday, rest) = pl::date_parts(today);
     let mut header = Header {
-        date: pl::date_header(today),
-        temp: None,
-        condition: None,
-        icon: None,
-        detail: None,
+        weekday,
+        rest,
+        weather: None,
         note: None,
     };
     let Some(stamped) = inputs.weather else {
@@ -214,13 +235,17 @@ fn build_header(inputs: &FamilyInputs, today: NaiveDate) -> Header {
         return header;
     };
     let w = &stamped.data;
-    header.temp = Some(pl::temp(w.current_temp_c));
-    header.condition = Some(pl::condition(w.current).to_string());
-    header.icon = Some(icon(w.current));
+    // Fetched on an earlier day, or with conditions for one: not current.
+    let fetched = stamped.fetched_at.with_timezone(&inputs.now.timezone());
+    let current_day = w.current_at.map(|t| t.date());
+    if fetched.date_naive() != today || current_day.is_some_and(|d| d != today) {
+        header.note = Some(pl::stale(fetched, today));
+        return header;
+    }
     header.note = stale_note(stamped, WEATHER_MAX_AGE, inputs.now);
 
     let after_switch = inputs.now.time() >= inputs.cfg.switch_at;
-    header.detail = if after_switch {
+    let detail = if after_switch {
         today.succ_opt().and_then(|d| w.day(d)).map(|t| {
             format!(
                 "{}{} · {}",
@@ -241,6 +266,12 @@ fn build_header(inputs: &FamilyInputs, today: NaiveDate) -> Header {
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     };
+    header.weather = Some(HeaderWeather {
+        icon: w.current.icon(),
+        temp: pl::temp(w.current_temp_c),
+        condition: pl::condition(w.current).to_string(),
+        detail,
+    });
     header
 }
 
@@ -248,6 +279,7 @@ fn build_calendar(inputs: &FamilyInputs, today: NaiveDate) -> CalendarCol {
     let after_switch = inputs.now.time() >= inputs.cfg.switch_at;
     let mut col = CalendarCol {
         heading: pl::TODAY_HEADING,
+        count: None,
         featured: vec![],
         featured_empty: None,
         week: None,
@@ -289,6 +321,7 @@ fn build_calendar(inputs: &FamilyInputs, today: NaiveDate) -> CalendarCol {
     entries.sort_by_key(|e| e.key);
     let (featured_entries, week_entries): (Vec<&Entry>, Vec<&Entry>) =
         entries.iter().partition(|e| e.key.0 == featured);
+    col.count = (!featured_entries.is_empty()).then(|| featured_entries.len().to_string());
 
     // Rows top to bottom with their heights. The week heading rides on the
     // first week row so it is never shown alone.
@@ -538,7 +571,8 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
 
     let (featured_day, summary) = if after_switch {
         let summary = day_lessons(tt, today).map(|l| Summary {
-            title: day_title(&pl::day_short(today, today), l),
+            day: pl::day_short(today, today),
+            hours: day_hours(l),
             subjects: None,
             subject_line_limit: 0,
             events: None,
@@ -555,7 +589,8 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
             .and_then(|f| next_school_day(tt, f))
             .and_then(|d| day_lessons(tt, d).map(|l| (d, l)))
             .map(|(d, l)| Summary {
-                title: day_title(pl::weekday_short(d), l),
+                day: pl::weekday_short(d).to_string(),
+                hours: day_hours(l),
                 subjects: subject_list(l),
                 subject_line_limit: 0,
                 events: summary_events(&tt.school_events, d),
@@ -569,7 +604,7 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
         kid.empty = Some(pl::NO_LESSONS);
         kid.summary = fit_summary(
             summary,
-            CALENDAR_PX.saturating_sub(featured_timetable_height(&kid)),
+            KID_COLUMN_PX.saturating_sub(featured_timetable_height(&kid)),
         );
         return kid;
     };
@@ -585,7 +620,8 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
     kid.compact_lessons =
         !unmatched.is_empty() || annotations.iter().any(|events| !events.is_empty());
     kid.featured = Some(Featured {
-        title: day_title(&pl::day_short(day, today), lessons),
+        day: pl::day_short(day, today),
+        hours: day_hours(lessons),
         lessons: lessons
             .iter()
             .zip(annotations)
@@ -594,13 +630,19 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
                 subject: lesson.subject.clone(),
                 cancelled: lesson.cancelled,
                 flag: lesson.flag.as_deref().and_then(pl::lesson_flag),
-                events: (!events.is_empty()).then(|| events.join(" / ")),
+                events: events.into_iter().map(LessonEvent::from_title).collect(),
             })
             .collect(),
         events: vec![],
         more: None,
     });
-    let mut remaining = CALENDAR_PX.saturating_sub(featured_timetable_height(&kid));
+    if KID_COLUMN_PX < featured_timetable_height(&kid) {
+        // More lessons than fit: keep those above a "+N więcej" line, which
+        // also counts the day's events after the lessons; no summary.
+        fit_lessons(&mut kid, unmatched.len());
+        return kid;
+    }
+    let mut remaining = KID_COLUMN_PX - featured_timetable_height(&kid);
     if let Some(featured) = kid.featured.as_mut() {
         remaining -= fit_day_events(featured, &unmatched, remaining);
     }
@@ -608,16 +650,32 @@ fn build_kid(label: &str, tt: Option<&Stamped<Timetable>>, inputs: &FamilyInputs
     kid
 }
 
+/// Drops lessons from the end until the rest and a "+N więcej" line fit the
+/// column; `events` more are hidden after them.
+fn fit_lessons(kid: &mut KidCol, events: usize) {
+    let mut hidden = events;
+    while KID_COLUMN_PX < featured_timetable_height(kid) + DAY_EVENTS_MORE_PX {
+        let Some(featured) = kid.featured.as_mut() else {
+            return;
+        };
+        if featured.lessons.pop().is_none() {
+            break;
+        }
+        hidden += 1;
+    }
+    if let Some(featured) = kid.featured.as_mut() {
+        featured.more = (hidden > 0).then(|| pl::more(hidden));
+    }
+}
+
 /// Fills the featured day's unmatched events into `remaining` px and returns
-/// the height used: a separator plus rows, the last replaced by "+N więcej"
-/// when not all fit; nothing when not even the separator and that line fit.
+/// the height used: rows, the last replaced by "+N więcej" when not all fit;
+/// nothing when not even that line fits.
 fn fit_day_events(featured: &mut Featured, events: &[&SchoolEvent], remaining: u32) -> u32 {
     if events.is_empty() {
         return 0;
     }
-    let Some(available) = remaining.checked_sub(DAY_EVENTS_SEP_PX) else {
-        return 0;
-    };
+    let available = remaining;
     let count = events.len() as u32;
     let visible = if count * DAY_EVENT_PX <= available {
         count
@@ -635,9 +693,7 @@ fn fit_day_events(featured: &mut Featured, events: &[&SchoolEvent], remaining: u
         })
         .collect();
     featured.more = (visible < count).then(|| pl::more((count - visible) as usize));
-    DAY_EVENTS_SEP_PX
-        + DAY_EVENT_PX * visible
-        + DAY_EVENTS_MORE_PX * u32::from(featured.more.is_some())
+    DAY_EVENT_PX * visible + DAY_EVENTS_MORE_PX * u32::from(featured.more.is_some())
 }
 
 /// Gives the summary's event line up to two lines, then the subjects the rest.
@@ -686,15 +742,13 @@ fn featured_timetable_height(kid: &KidCol) -> u32 {
         LESSON_PX
     };
     let lessons = kid.featured.as_ref().map_or(0, |day| {
-        FOCUS_PX
-            + day
-                .lessons
-                .iter()
-                .map(|lesson| row_height + LESSON_EVENT_PX * u32::from(lesson.events.is_some()))
-                .sum::<u32>()
+        day.lessons
+            .iter()
+            .map(|lesson| row_height + LESSON_EVENT_PX * u32::from(!lesson.events.is_empty()))
+            .sum::<u32>()
     });
     let notes = u32::from(kid.note.is_some()) + u32::from(kid.school_calendar_note.is_some());
-    lessons + NOTE_PX * notes + SUMMARY_PX * u32::from(kid.empty.is_some())
+    lessons + NOTE_PX * notes + EMPTY_PX * u32::from(kid.empty.is_some())
 }
 
 fn event_lesson(event: &SchoolEvent, lessons: &[Lesson]) -> Option<usize> {
@@ -740,13 +794,11 @@ fn event_lesson(event: &SchoolEvent, lessons: &[Lesson]) -> Option<usize> {
 }
 
 /// "<day> · <first start>–<last end>", cancelled lessons included.
-fn day_title(day: &str, lessons: &[Lesson]) -> String {
-    let start = lessons.iter().map(|l| l.start).min();
-    let end = lessons.iter().map(|l| l.end).max();
-    match (start, end) {
-        (Some(s), Some(e)) => format!("{day} · {}", pl::range(s, e)),
-        _ => day.to_string(),
-    }
+/// The span of a day's lessons, cancelled ones included: "8:00–14:25".
+fn day_hours(lessons: &[Lesson]) -> Option<String> {
+    let start = lessons.iter().map(|l| l.start).min()?;
+    let end = lessons.iter().map(|l| l.end).max()?;
+    Some(pl::range(start, end))
 }
 
 /// Subjects of the lessons that take place, with consecutive repeats as "X ×2".
@@ -776,6 +828,28 @@ fn subject_list(lessons: &[Lesson]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    impl Featured {
+        fn title(&self) -> String {
+            match &self.hours {
+                Some(h) => format!("{} · {h}", self.day),
+                None => self.day.clone(),
+            }
+        }
+    }
+
+    impl Summary {
+        fn title(&self) -> String {
+            match &self.hours {
+                Some(h) => format!("{} · {h}", self.day),
+                None => self.day.clone(),
+            }
+        }
+    }
+
+    fn lev(title: &str) -> Vec<LessonEvent> {
+        vec![LessonEvent::from_title(title)]
+    }
+
     use super::*;
     use crate::test_support::*;
     use chrono::Duration;
@@ -859,7 +933,7 @@ mod tests {
         let kid = build_one(warsaw(2026, 11, 25, 7, 0), &standard_tt_with_events());
         let dump = format!("{kid:?}");
         let featured = kid.featured.as_ref().unwrap();
-        assert_eq!(featured.lessons[0].events.as_deref(), Some("Sprawdzian"));
+        assert_eq!(featured.lessons[0].events, lev("Sprawdzian"));
         assert_eq!(
             featured.events,
             vec![
@@ -880,10 +954,10 @@ mod tests {
         let kid = build_one(warsaw(2026, 11, 25, 19, 0), &standard_tt_with_events());
         let dump = format!("{kid:?}");
         let featured = kid.featured.as_ref().unwrap();
-        assert_eq!(featured.lessons[1].events.as_deref(), Some("Kartkówka"));
+        assert_eq!(featured.lessons[1].events, lev("Kartkówka"));
         assert!(featured.events.is_empty());
         let summary = kid.summary.as_ref().unwrap();
-        assert!(summary.title.starts_with("Dziś"));
+        assert!(summary.title().starts_with("Dziś"));
         assert_eq!(summary.events, None);
         assert!(!dump.contains("Zebranie") && !dump.contains("Dzień otwarty"));
     }
@@ -931,13 +1005,13 @@ mod tests {
         let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
         let dump = format!("{kid:?}");
         let featured = kid.featured.as_ref().unwrap();
-        assert!(featured.title.starts_with("Jutro"));
+        assert!(featured.title().starts_with("Jutro"));
         assert_eq!(featured.events, vec![day_event("", "B")]);
         assert_eq!(kid.summary.as_ref().unwrap().events.as_deref(), Some("C"));
         assert!(!dump.contains("\"A\""));
 
         let evening = build_one(warsaw(2026, 11, 25, 18, 0), &tt);
-        assert!(evening.featured.unwrap().title.starts_with("Jutro"));
+        assert!(evening.featured.unwrap().title().starts_with("Jutro"));
         assert!(evening.summary.is_none());
     }
 
@@ -951,7 +1025,7 @@ mod tests {
         let kid = build_one(warsaw(2026, 11, 27, 7, 0), &tt);
         let dump = format!("{kid:?}");
         let summary = kid.summary.as_ref().unwrap();
-        assert!(summary.title.starts_with("pon."), "{}", summary.title);
+        assert!(summary.title().starts_with("pon."), "{}", summary.title());
         assert_eq!(summary.events.as_deref(), Some("Wycieczka 8:00"));
         assert!(!dump.contains("Kiermasz"));
     }
@@ -977,7 +1051,57 @@ mod tests {
     }
 
     #[test]
-    fn separator_budget_matches_more_only_and_no_room() {
+    fn lessons_that_overflow_the_column_collapse_into_more() {
+        // Ten annotated lessons at 41 px each need 410 px; the column has 357.
+        let day = date(2026, 11, 25);
+        let subjects: Vec<String> = (0..10).map(|i| format!("Przedmiot {i}")).collect();
+        let mut tt = kid_tt(&[(
+            day,
+            (0..10)
+                .map(|i| lesson(7 + i as u32, 0, &subjects[i]))
+                .collect(),
+        )]);
+        tt.data.school_events = subjects
+            .iter()
+            .map(|sub| ev(day, "Kartkówka · Temat", Some(sub), None))
+            .chain([ev(day, "Zebranie", None, Some(time(17, 0)))])
+            .collect();
+        let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+        let f = kid.featured.as_ref().unwrap();
+        // 357 − 15 for the "+N" line leaves 342 px: eight 41 px rows.
+        assert_eq!(f.lessons.len(), 8);
+        assert!(f.events.is_empty());
+        assert_eq!(f.more, Some(pl::more(3)));
+        assert_eq!(kid.summary, None);
+        assert!(featured_timetable_height(&kid) + DAY_EVENTS_MORE_PX <= KID_COLUMN_PX);
+    }
+
+    #[test]
+    fn lesson_events_split_kind_and_detail() {
+        let day = date(2026, 11, 25);
+        let mut tt = kid_tt(&[(day, vec![lesson(8, 0, "Matematyka")])]);
+        tt.data.school_events = vec![
+            ev(day, "Sprawdzian · Ułamki", Some("Matematyka"), None),
+            ev(day, "Kartkówka", Some("Matematyka"), None),
+        ];
+        let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
+        assert_eq!(
+            kid.featured.unwrap().lessons[0].events,
+            vec![
+                LessonEvent {
+                    kind: Some("Sprawdzian".into()),
+                    detail: Some("Ułamki".into())
+                },
+                LessonEvent {
+                    kind: None,
+                    detail: Some("Kartkówka".into())
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn day_events_budget_matches_more_only_and_no_room() {
         let day = date(2026, 11, 25);
         let tt_with = |lessons: u32| {
             let mut tt = kid_tt(&[(
@@ -1005,7 +1129,7 @@ mod tests {
 
     #[test]
     fn summary_without_room_for_its_subjects_is_dropped() {
-        // 370 - 33 - 11 * 26 - 15 (stale note) = 36: the title fits, no subject line does.
+        // 357 - 11 * 27 - 15 (stale note) = 45: the 36px box fits, no 15px line does.
         let day = date(2026, 11, 25);
         let mut tt = kid_tt(&[
             (day, (0..11).map(|i| lesson(7 + i, 0, "Muzyka")).collect()),
@@ -1101,13 +1225,16 @@ mod tests {
             assert!(kid.summary.is_none());
             let featured = kid.featured.unwrap();
             assert!(featured.events.is_empty());
-            assert!(featured.title.starts_with(label));
-            assert_eq!(featured.lessons.len(), 11);
+            assert!(featured.title().starts_with(label));
+            // 6 × 23 + 5 × 41 + the 15 px note = 358 px > 357: the last
+            // lesson collapses into "+1 więcej".
+            assert_eq!(featured.lessons.len(), 10);
+            assert_eq!(featured.more, Some(pl::more(1)));
             assert_eq!(
                 featured
                     .lessons
                     .iter()
-                    .filter(|l| l.events.is_some())
+                    .filter(|l| !l.events.is_empty())
                     .count(),
                 5
             );
@@ -1144,9 +1271,9 @@ mod tests {
         ];
         let kid = build_one(warsaw(2026, 11, 25, 7, 0), &tt);
         let featured = kid.featured.unwrap();
-        assert_eq!(featured.lessons[0].events, None);
-        assert_eq!(featured.lessons[1].events.as_deref(), Some("Egzamin"));
-        assert_eq!(featured.lessons[2].events.as_deref(), Some("Kartkówka"));
+        assert!(featured.lessons[0].events.is_empty());
+        assert_eq!(featured.lessons[1].events, lev("Egzamin"));
+        assert_eq!(featured.lessons[2].events, lev("Kartkówka"));
         let titles: Vec<_> = featured.events.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(
             titles,
@@ -1158,13 +1285,13 @@ mod tests {
     fn before_switch_features_today_and_summarizes_next_day() {
         let kid = build_one(warsaw(2026, 11, 25, 7, 0), &standard_tt());
         let f = kid.featured.unwrap();
-        assert_eq!(f.title, "Dziś · 8:00–14:25");
+        assert_eq!(f.title(), "Dziś · 8:00–14:25");
         assert_eq!(f.lessons.len(), 2);
         assert_eq!(f.lessons[0].time, "8:00");
         let s = kid.summary.unwrap();
-        assert_eq!(s.title, "czw. · 8:55–13:30");
+        assert_eq!(s.title(), "czw. · 8:55–13:30");
         assert_eq!(s.subjects.as_deref(), Some("Fizyka, Chemia"));
-        assert_eq!(kid.label, "KID 1");
+        assert_eq!(kid.label, "Kid 1");
         assert_eq!(kid.empty, None);
         assert_eq!(kid.note, None);
     }
@@ -1172,23 +1299,23 @@ mod tests {
     #[test]
     fn after_switch_features_next_day_and_shows_today_times() {
         let kid = build_one(warsaw(2026, 11, 25, 19, 0), &standard_tt());
-        assert_eq!(kid.featured.unwrap().title, "Jutro · 8:55–13:30");
+        assert_eq!(kid.featured.unwrap().title(), "Jutro · 8:55–13:30");
         let s = kid.summary.unwrap();
-        assert_eq!(s.title, "Dziś · 8:00–14:25");
+        assert_eq!(s.title(), "Dziś · 8:00–14:25");
         assert_eq!(s.subjects, None);
     }
 
     #[test]
     fn switch_boundary_is_inclusive() {
         let kid = build_one(warsaw(2026, 11, 25, 18, 0), &standard_tt());
-        assert_eq!(kid.featured.unwrap().title, "Jutro · 8:55–13:30");
+        assert_eq!(kid.featured.unwrap().title(), "Jutro · 8:55–13:30");
     }
 
     #[test]
     fn friday_evening_features_monday() {
         let kid = build_one(warsaw(2026, 11, 27, 19, 0), &standard_tt());
-        assert_eq!(kid.featured.unwrap().title, "pon. · 9:00–9:45");
-        assert_eq!(kid.summary.unwrap().title, "Dziś · 8:00–8:45");
+        assert_eq!(kid.featured.unwrap().title(), "pon. · 9:00–9:45");
+        assert_eq!(kid.summary.unwrap().title(), "Dziś · 8:00–8:45");
     }
 
     #[test]
@@ -1209,7 +1336,7 @@ mod tests {
     #[test]
     fn no_lessons_today_morning_features_next_school_day() {
         let kid = build_one(warsaw(2026, 11, 28, 7, 0), &standard_tt());
-        assert_eq!(kid.featured.unwrap().title, "pon. · 9:00–9:45");
+        assert_eq!(kid.featured.unwrap().title(), "pon. · 9:00–9:45");
         let s = kid.summary;
         assert_eq!(s, None);
     }
@@ -1217,7 +1344,7 @@ mod tests {
     #[test]
     fn no_lessons_after_switch_has_no_summary() {
         let kid = build_one(warsaw(2026, 11, 28, 19, 0), &standard_tt());
-        assert_eq!(kid.featured.unwrap().title, "pon. · 9:00–9:45");
+        assert_eq!(kid.featured.unwrap().title(), "pon. · 9:00–9:45");
         assert!(kid.summary.is_none());
     }
 
@@ -1265,7 +1392,7 @@ mod tests {
             (date(2026, 11, 26), vec![cancelled, lesson(8, 55, "Fizyka")]),
         ]);
         let s = build_one(warsaw(2026, 11, 25, 7, 0), &tt).summary.unwrap();
-        assert_eq!(s.title, "czw. · 8:00–9:40");
+        assert_eq!(s.title(), "czw. · 8:00–9:40");
         assert_eq!(s.subjects.as_deref(), Some("Fizyka"));
     }
 
@@ -1300,7 +1427,7 @@ mod tests {
         let kids = build(&inputs).kids;
         assert_eq!(kids.len(), 2);
         assert!(kids[0].featured.is_some());
-        assert_eq!(kids[1].label, "KID 2");
+        assert_eq!(kids[1].label, "Kid 2");
         assert!(kids[1].featured.is_none());
         assert!(kids[1].summary.is_none());
         assert!(kids[1].empty.is_none());
@@ -1555,19 +1682,29 @@ mod tests {
     }
 
     #[test]
+    fn calendar_count_includes_collapsed_featured_events() {
+        let now = warsaw(2026, 11, 25, 7, 0);
+        let c = cal_view(now, &hourly_events(25, 12, Some("Hala")), 7);
+        assert!(c.featured.len() < 12 && c.more.is_some(), "{:?}", c.more);
+        assert_eq!(c.count.as_deref(), Some("12"));
+        let none = cal_view(now, &hourly_events(26, 2, None), 7);
+        assert_eq!(none.count, None);
+    }
+
+    #[test]
     fn week_overflow_collapses_to_more_line() {
         let now = warsaw(2026, 11, 25, 7, 0);
-        // "Brak wydarzeń" today (28px), week heading (38px) and day band (28px),
-        // then 28px rows: 9 rows take 346px and fit the 370px column.
+        // "Brak wydarzeń" today (28px), week label (36px) and day label (26px),
+        // then 28px rows: 9 rows take 342px and fit the 365px column.
         let c = cal_view(now, &hourly_events(26, 9, Some("Hala")), 7);
         assert_eq!((shown(&c), c.more), (9, None));
-        // The 15px stale note leaves 355px; reserving 25px for "+N więcej" leaves
-        // a 330px budget: of 10 rows (374px), 8 fit.
+        // The 15px stale note leaves 350px; reserving 25px for "+N więcej" leaves
+        // a 325px budget: of 10 rows (370px), 8 fit.
         let stale = cal_view_fetched(now, &hourly_events(26, 10, None), 7, Duration::hours(3));
         assert!(stale.note.is_some());
         assert_eq!(shown(&stale), 8);
         assert_eq!(stale.more.as_deref(), Some("+2 więcej"));
-        // 10 rows (374px) overflow: 8 fit the 345px budget.
+        // 10 rows (370px) overflow: 8 fit the 340px budget.
         let c = cal_view(now, &hourly_events(26, 10, None), 7);
         assert_eq!(shown(&c), 8);
         assert_eq!(c.more.as_deref(), Some("+2 więcej"));
@@ -1608,27 +1745,41 @@ mod tests {
     }
 
     #[test]
-    fn weather_detail_before_and_after_switch() {
+    fn header_splits_the_date_and_uses_the_compact_weather_format() {
         let now = warsaw(2026, 11, 25, 7, 0);
         let s = sample_inputs(now);
         let h = family_header(&s, now);
-        assert_eq!(h.date, "Środa, 25 listopada");
-        assert_eq!(h.temp.as_deref(), Some("4°"));
-        assert_eq!(h.condition.as_deref(), Some("Pochmurno"));
-        assert_eq!(h.icon, Some("cloudy"));
         assert_eq!(
-            h.detail.as_deref(),
-            Some("maks. 6° min. 1° · deszcz 30% od 15:00")
+            (h.weekday.as_str(), h.rest.as_str()),
+            ("Środa,", "25 listopada")
         );
+        let w = h.weather.as_ref().unwrap();
+        assert_eq!(w.temp, "4°");
+        assert_eq!(w.condition, "Pochmurno");
+        assert_eq!(w.icon, "cloudy");
+        assert_eq!(detail(&h), Some("↑6° ↓1° · deszcz 30% od 15:00"));
         assert_eq!(h.note, None);
 
         let now = warsaw(2026, 11, 25, 19, 0);
         let s = sample_inputs(now);
-        let h = family_header(&s, now);
         assert_eq!(
-            h.detail.as_deref(),
-            Some("jutro: maks. 3° min. -1° · śnieg")
+            detail(&family_header(&s, now)),
+            Some("jutro: ↑3° ↓−1° · śnieg")
         );
+    }
+
+    #[test]
+    fn missing_weather_leaves_the_header_note() {
+        let now = warsaw(2026, 11, 25, 7, 0);
+        let mut s = sample_inputs(now);
+        s.weather = None;
+        let h = family_header(&s, now);
+        assert_eq!(h.weather, None);
+        assert_eq!(h.note.as_deref(), Some(pl::WEATHER_UNAVAILABLE));
+    }
+
+    fn detail(h: &Header) -> Option<&str> {
+        h.weather.as_ref()?.detail.as_deref()
     }
 
     #[test]
@@ -1636,54 +1787,46 @@ mod tests {
         // Forecast covers the 25th and 26th; it is now the 26th, then the 27th.
         let now = warsaw(2026, 11, 26, 7, 0);
         let s = sample_inputs(now);
-        assert_eq!(
-            family_header(&s, now).detail.as_deref(),
-            Some("maks. 3° min. -1°")
-        );
+        assert_eq!(detail(&family_header(&s, now)), Some("↑3° ↓−1°"));
         let now = warsaw(2026, 11, 26, 19, 0);
         let s = sample_inputs(now);
-        assert_eq!(family_header(&s, now).detail, None);
+        assert_eq!(detail(&family_header(&s, now)), None);
         let now = warsaw(2026, 11, 27, 7, 0);
         let s = sample_inputs(now);
-        assert_eq!(family_header(&s, now).detail, None);
+        assert_eq!(detail(&family_header(&s, now)), None);
     }
 
     #[test]
     fn precip_before_current_hour_is_ignored() {
         let now = warsaw(2026, 11, 25, 16, 0);
         let s = sample_inputs(now);
-        assert_eq!(
-            family_header(&s, now).detail.as_deref(),
-            Some("maks. 6° min. 1°")
-        );
+        assert_eq!(detail(&family_header(&s, now)), Some("↑6° ↓1°"));
         let now = warsaw(2026, 11, 25, 15, 20);
         let s = sample_inputs(now);
         assert!(
-            family_header(&s, now)
-                .detail
+            detail(&family_header(&s, now))
                 .unwrap()
                 .ends_with("deszcz 30% od 15:00")
         );
     }
 
-    fn family_header(s: &Sample, now: DateTime<Tz>) -> Header {
-        build(&s.inputs(now)).header
-    }
-
     #[test]
-    fn icons_cover_all_conditions() {
-        let cases = [
-            (Condition::Clear, "clear"),
-            (Condition::PartlyCloudy, "partly-cloudy"),
-            (Condition::Cloudy, "cloudy"),
-            (Condition::Fog, "fog"),
-            (Condition::Rain, "rain"),
-            (Condition::Snow, "snow"),
-            (Condition::Storm, "storm"),
-        ];
-        for (c, name) in cases {
-            assert_eq!(icon(c), name);
-        }
+    fn weather_from_before_midnight_is_not_drawn_as_current() {
+        // Fetched at 23:55, now 00:05: yesterday's temperature is not current.
+        let now = warsaw(2026, 11, 25, 0, 5);
+        let mut s = sample_inputs(now);
+        s.weather.as_mut().unwrap().fetched_at = now.with_timezone(&Utc) - Duration::minutes(10);
+        let h = family_header(&s, now);
+        assert_eq!(h.weather, None);
+        assert_eq!(h.note.as_deref(), Some("stan na wt. 23:55"));
+
+        // Fetched just now, but the conditions are from 23:45 yesterday.
+        let mut s = sample_inputs(now);
+        s.weather.as_mut().unwrap().data.current_at =
+            Some(date(2026, 11, 24).and_hms_opt(23, 45, 0).unwrap());
+        let h = family_header(&s, now);
+        assert_eq!(h.weather, None);
+        assert_eq!(h.note.as_deref(), Some("stan na 0:00"));
     }
 
     #[test]
@@ -1694,7 +1837,7 @@ mod tests {
         s.calendar = None;
         let v = build(&s.inputs(now));
         assert_eq!(v.header.note.as_deref(), Some("stan na 8:00"));
-        assert!(v.header.temp.is_some());
+        assert!(v.header.weather.is_some());
         assert_eq!(v.calendar.note.as_deref(), Some("Kalendarz niedostępny"));
         assert!(v.calendar.featured.is_empty());
         assert_eq!(v.calendar.featured_empty, None);
@@ -1703,10 +1846,12 @@ mod tests {
         s.weather = None;
         let v = build(&s.inputs(now));
         assert_eq!(v.header.note.as_deref(), Some("Pogoda niedostępna"));
-        assert_eq!(v.header.temp, None);
-        assert_eq!(v.header.icon, None);
-        assert_eq!(v.header.detail, None);
-        assert_eq!(v.header.date, "Środa, 25 listopada");
+        assert_eq!(v.header.weather, None);
+        assert_eq!(v.header.rest, "25 listopada");
+    }
+
+    fn family_header(s: &Sample, now: DateTime<Tz>) -> Header {
+        build(&s.inputs(now)).header
     }
 
     #[test]
@@ -1724,12 +1869,12 @@ mod tests {
         let m = sample_view_morning();
         assert_eq!(m.kids.len(), 2);
         assert_eq!(
-            m.kids[0].featured.as_ref().unwrap().title,
+            m.kids[0].featured.as_ref().unwrap().title(),
             "Dziś · 8:00–14:25"
         );
         let e = sample_view_evening();
         assert_eq!(
-            e.kids[1].featured.as_ref().unwrap().title,
+            e.kids[1].featured.as_ref().unwrap().title(),
             "Jutro · 8:00–11:40"
         );
         let w = worst_case_view();
