@@ -1,0 +1,42 @@
+{#- Shared by every dashboard: tokens and building blocks. Included inside a
+    template's <style>. Only #000 #555 #aaa #fff; text on a dot fill is #000. -#}
+  * { box-sizing: border-box; }
+  .scr { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; font-size: 15px; line-height: 1.25;
+         display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums; }
+
+  /* Header: 69px including its 3px rule (tablica_core::header::HEADER_PX). */
+  .hd { height: 69px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 18px;
+        border-bottom: 3px solid #000; white-space: nowrap; }
+  .hd .dt { font-size: 30px; font-weight: 800; letter-spacing: -0.01em; flex-shrink: 0; }
+  .hd .dt span { color: #555; font-weight: 600; }
+  .hd .wx { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .hd .wi { width: 40px; height: 40px; flex-shrink: 0; display: flex; }
+  .hd .wi svg { width: 40px; height: 40px; }
+  .hd .tp { font-size: 36px; font-weight: 800; letter-spacing: -0.03em; flex-shrink: 0; }
+  .hd .wt { display: flex; flex-direction: column; min-width: 0; }
+  .hd .wc { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+  .hd .wd { font-size: 12px; color: #555; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .hd .wn { font-size: 14px; color: #555; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Section label, with an optional count; .inv is the black "act now" variant. */
+  .lbl { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 800; text-transform: uppercase;
+         letter-spacing: 0.08em; padding-bottom: 4px; border-bottom: 2px solid #000; white-space: nowrap; flex-shrink: 0; }
+  .lbl .n { color: #555; letter-spacing: 0; font-weight: 700; text-transform: none; font-size: 13px; }
+  .lbl.inv { background: #000; color: #fff; border-bottom: 0; border-radius: 6px; padding: 5px 8px; }
+  .lbl.inv .n { color: #fff; }
+
+  /* Tag: outlined for information, .inv (black) for "act now". */
+  .pill { display: flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; border: 1.5px solid #000;
+          font-size: 11px; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; flex-shrink: 0; }
+  .pill.inv { background: #000; color: #fff; }
+  .pill.big { height: 22px; font-size: 13px; padding: 0 8px; }
+
+  /* Item with a bar on its left: black for the featured day, .q grey for later. */
+  .it { display: flex; gap: 9px; }
+  .it .m { width: 4px; border-radius: 2px; background: #000; flex-shrink: 0; }
+  .it .m.q { background: #aaa; }
+
+  /* Dot-pattern greys: 2x2 tiles of the real greys, drawn pixel-exact. */
+  .d1, .d2 { background-size: 2px 2px; image-rendering: pixelated; }
+  .d1 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"); }
+  .d2 { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Crect width='1' height='1' fill='%23aaa'/%3E%3Crect x='1' width='1' height='1' fill='%23fff'/%3E%3Crect y='1' width='1' height='1' fill='%23fff'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23aaa'/%3E%3C/svg%3E"); }

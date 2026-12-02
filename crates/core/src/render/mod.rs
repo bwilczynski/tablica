@@ -44,11 +44,70 @@ enum Templates {
     Dir(Box<AutoReloader>),
 }
 
+/// Templates core shares with every dashboard: the building-block styles, the
+/// header (`crate::header::Header` as `header`) and the weather icons it draws.
+pub const SHARED_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "shared/styles.css.html",
+        include_str!("../../templates/shared/styles.css.html"),
+    ),
+    (
+        "shared/header.html",
+        include_str!("../../templates/shared/header.html"),
+    ),
+    (
+        "shared/icons/clear.svg",
+        include_str!("../../templates/shared/icons/clear.svg"),
+    ),
+    (
+        "shared/icons/partly-cloudy.svg",
+        include_str!("../../templates/shared/icons/partly-cloudy.svg"),
+    ),
+    (
+        "shared/icons/cloudy.svg",
+        include_str!("../../templates/shared/icons/cloudy.svg"),
+    ),
+    (
+        "shared/icons/fog.svg",
+        include_str!("../../templates/shared/icons/fog.svg"),
+    ),
+    (
+        "shared/icons/rain.svg",
+        include_str!("../../templates/shared/icons/rain.svg"),
+    ),
+    (
+        "shared/icons/snow.svg",
+        include_str!("../../templates/shared/icons/snow.svg"),
+    ),
+    (
+        "shared/icons/storm.svg",
+        include_str!("../../templates/shared/icons/storm.svg"),
+    ),
+];
+
+fn shared_source(name: &str) -> Option<&'static str> {
+    SHARED_TEMPLATES
+        .iter()
+        .find_map(|&(n, body)| (n == name).then_some(body))
+}
+
+/// Adds core's shared templates to `env`, leaving any the dashboard already
+/// registered under the same name.
+pub fn register_shared(env: &mut Environment<'static>) {
+    for &(name, body) in SHARED_TEMPLATES {
+        if env.get_template(name).is_err() {
+            env.add_template(name, body)
+                .expect("the embedded shared templates compile");
+        }
+    }
+}
+
 /// An environment holding `dashboard`'s embedded bundle. `load_templates!` compiles
 /// every template and panics on invalid syntax, so a broken bundle fails startup.
 fn embedded_env(dashboard: &dyn Dashboard) -> Environment<'static> {
     let mut env = Environment::new();
     dashboard.load_templates(&mut env);
+    register_shared(&mut env);
     env
 }
 
@@ -102,7 +161,11 @@ impl Renderer {
             TemplateSource::Dir(dir) => {
                 Templates::Dir(Box::new(AutoReloader::new(move |notifier| {
                     let mut env = Environment::new();
-                    env.set_loader(minijinja::path_loader(&dir));
+                    // A file in the directory wins; core's shared templates fill in.
+                    let files = minijinja::path_loader(&dir);
+                    env.set_loader(move |name| {
+                        Ok(files(name)?.or_else(|| shared_source(name).map(str::to_owned)))
+                    });
                     notifier.set_fast_reload(true);
                     // Poll a cheap directory signature instead of the `watch-fs`
                     // feature: no extra dependencies, and deterministic.
@@ -290,5 +353,161 @@ mod tests {
         let a = r.render("alpha", &view, BitDepth::Two).unwrap();
         let b = r.render("bravo", &view, BitDepth::Two).unwrap();
         assert_ne!(a, b);
+    }
+    // ---- The shared header and styles. ----
+
+    const HEADER_PAGE: &str = r#"<style>{% include "shared/styles.css.html" %}</style><div class="scr">{% include "shared/header.html" %}</div>"#;
+
+    fn header_renderer() -> Renderer {
+        let d: Arc<dyn Dashboard> = Arc::new(Shared(HEADER_PAGE));
+        Renderer::new(TemplateSource::Embedded, &Active::from([("alpha", d)])).unwrap()
+    }
+
+    fn header(weekday: &str, temp: Option<&str>, note: Option<&str>) -> crate::header::Header {
+        crate::header::Header {
+            weekday: weekday.into(),
+            rest: "25 listopada".into(),
+            weather: temp.map(|t| crate::header::HeaderWeather {
+                icon: "cloudy",
+                temp: t.into(),
+                condition: "Pochmurno".into(),
+                detail: Some("↑6° ↓1° · deszcz 30% od 15:00".into()),
+            }),
+            note: note.map(Into::into),
+        }
+    }
+
+    fn header_view(h: &crate::header::Header) -> View {
+        View {
+            template: "shared.html",
+            context: minijinja::context! { header => h },
+        }
+    }
+
+    /// 8-bit grey pixels, row-major, from a rendered PNG.
+    fn gray(png_bytes: &[u8]) -> Vec<u8> {
+        let mut d = png::Decoder::new(std::io::Cursor::new(png_bytes));
+        d.set_transformations(png::Transformations::EXPAND);
+        let mut r = d.read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let info = r.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        // EXPAND keeps 2-bit levels as 0..=3 scaled to 8 bits.
+        buf
+    }
+
+    fn inked(px: &[u8], xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> Vec<u32> {
+        xs.filter(|&x| ys.clone().any(|y| px[(y * WIDTH + x) as usize] < 128))
+            .collect()
+    }
+
+    fn header_px(h: &crate::header::Header) -> Vec<u8> {
+        gray(
+            &header_renderer()
+                .render("alpha", &header_view(h), BitDepth::Two)
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn shared_header_renders_in_every_dashboard_env() {
+        let px = header_px(&header("Środa,", Some("4°"), None));
+        assert!(!inked(&px, 0..300, 10..60).is_empty(), "date");
+        assert!(!inked(&px, 550..800, 10..60).is_empty(), "weather");
+        // The 3px rule closes the header at 69px.
+        assert!(inked(&px, 0..800, 66..69).len() > 700);
+        assert!(inked(&px, 0..800, 69..480).is_empty());
+    }
+
+    #[test]
+    fn header_without_weather_shows_the_note() {
+        let px = header_px(&header("Środa,", None, Some("Pogoda niedostępna")));
+        assert!(!inked(&px, 500..800, 10..60).is_empty());
+    }
+
+    /// The weather group's columns: (temperature ink, details' left edge).
+    fn weather_columns(temp: &str) -> (Vec<u32>, u32) {
+        let px = header_px(&header("Środa,", Some(temp), None));
+        // Rows 25..33 cross the 36px temperature but sit between the
+        // details' two lines... so find the details from their own rows:
+        // the condition line's top (rows 14..22) only holds details ink.
+        let details_left = *inked(&px, 400..800, 14..20).first().unwrap();
+        let temp_ink = inked(&px, 400..details_left, 20..56);
+        (temp_ink, details_left)
+    }
+
+    #[test]
+    fn header_temperature_and_details_stay_in_place_for_wide_temperatures() {
+        let cols: Vec<_> = ["4°", "31°", "−12°"]
+            .iter()
+            .map(|t| weather_columns(t))
+            .collect();
+        let lefts: Vec<u32> = cols.iter().map(|c| c.1).collect();
+        assert!(
+            lefts.windows(2).all(|w| w[0] == w[1]),
+            "details move: {lefts:?}"
+        );
+        for (temp, (ink, left)) in ["4°", "31°", "−12°"].iter().zip(&cols) {
+            // The degree sign ends the temperature within the gap before the details.
+            let right = *ink.last().unwrap();
+            assert!(
+                left - right <= 14,
+                "{temp}: temperature ends at {right}, details at {left}"
+            );
+        }
+        // Wider temperatures start further left; nothing reaches the date.
+        let starts: Vec<u32> = cols.iter().map(|c| c.0[0]).collect();
+        assert!(starts[0] > starts[1] && starts[1] > starts[2], "{starts:?}");
+    }
+
+    #[test]
+    fn long_date_and_wide_weather_do_not_overlap() {
+        let mut h = header("Poniedziałek,", Some("−12°"), None);
+        h.rest = "30 października".into();
+        let bare = crate::header::Header {
+            weather: None,
+            ..h.clone()
+        };
+        let (a, b) = (header_px(&h), header_px(&bare));
+        let date_right = *inked(&b, 0..800, 10..60).last().unwrap();
+        for y in 0..69 {
+            for x in 0..=date_right {
+                let i = (y * WIDTH + x) as usize;
+                assert_eq!(a[i], b[i], "weather paints over the date at ({x},{y})");
+            }
+        }
+    }
+
+    fn dir_with_stub(extra: &[(&str, &str)]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("shared.html"), HEADER_PAGE).unwrap();
+        for (name, body) in extra {
+            let p = tmp.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        tmp
+    }
+
+    #[test]
+    fn dir_without_shared_templates_falls_back_to_core() {
+        let tmp = dir_with_stub(&[]);
+        let dir = Renderer::new(TemplateSource::Dir(tmp.path().into()), &Active::new()).unwrap();
+        let view = header_view(&header("Środa,", Some("4°"), None));
+        let a = dir.render("alpha", &view, BitDepth::Two).unwrap();
+        let b = header_renderer()
+            .render("alpha", &view, BitDepth::Two)
+            .unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn dir_shared_template_overrides_core() {
+        let black = r#"<div style="width: 800px; height: 69px; background: black;"></div>"#;
+        let tmp = dir_with_stub(&[("shared/header.html", black)]);
+        let dir = Renderer::new(TemplateSource::Dir(tmp.path().into()), &Active::new()).unwrap();
+        let view = header_view(&header("Środa,", Some("4°"), None));
+        let px = gray(&dir.render("alpha", &view, BitDepth::Two).unwrap());
+        assert_eq!(inked(&px, 0..800, 0..60).len(), 800);
     }
 }
