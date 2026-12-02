@@ -3681,7 +3681,7 @@ dependencies = [
 
 [[package]]
 name = "tablica"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "axum",
@@ -3706,7 +3706,7 @@ dependencies = [
 
 [[package]]
 name = "tablica-core"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "axum",
@@ -3738,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "tablica-family"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "axum",
@@ -3771,7 +3771,7 @@ dependencies = [
 
 [[package]]
 name = "tablica-homelab"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3801,7 +3801,7 @@ dependencies = [
 
 [[package]]
 name = "tablica-weather"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "chrono",
  "chrono-tz",
