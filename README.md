@@ -128,7 +128,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   "stan na …" note, or shows a grey "brak danych" card on a cold start.
 
 <p align="center">
-  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: weather shrunk to one line, problem cards for a down internet link, the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: weather shrunk to one line, a black error card for a down internet link, light grey warning cards for the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
 </p>
 
 <p align="center"><em>The same dashboard with problems (sample data).</em></p>
@@ -136,7 +136,10 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 What counts as a problem:
 
 - An area the UniFi or Synology libraries rate warn or error gets a card (at most 3,
-  worst first, then `+N`). Tablica adds no thresholds of its own.
+  worst first, then `+N`): black for an error, light grey for a warning. Tablica adds no
+  thresholds of its own.
+- An area rated info (past Internet outages, a device upgrading, a volume being
+  repaired) gets no card: its row or chip shows `⚠` and a short note instead.
 - UniFi alarms and firmware updates are only counted, never a card.
 - A WAN that has been down since the gateway booted (`idle`) never gets a card.
 - Backups follow Synology's verdict, so a warning, suspended or failed job gets a card.

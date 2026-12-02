@@ -11,9 +11,12 @@ use unifictl::unifi::client::UnifiClient;
 
 use crate::config::{UnifiAuth, UnifiConfig};
 
+/// An area's state. `Info` is history or something in progress: a `⚠` on its
+/// row, never a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Level {
     Ok,
+    Info,
     Warn,
     Error,
     Unknown,
@@ -22,7 +25,8 @@ pub enum Level {
 impl From<Verdict> for Level {
     fn from(v: Verdict) -> Self {
         match v {
-            Verdict::Ok | Verdict::Info | Verdict::Idle => Level::Ok,
+            Verdict::Ok | Verdict::Idle => Level::Ok,
+            Verdict::Info => Level::Info,
             Verdict::Warn => Level::Warn,
             Verdict::Error => Level::Error,
             Verdict::Unknown => Level::Unknown,
@@ -43,12 +47,40 @@ pub struct WanState {
     pub outages_24h: usize,
 }
 
-/// Offline and transitioning devices ("AP-Salon (upgrading)").
+/// Devices that are not connected, by what the owner can do about them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DevicesState {
     pub level: Level,
-    pub names: Vec<String>,
+    /// Offline names.
+    pub offline: Vec<String>,
+    /// Names waiting to be adopted.
+    pub pending: Vec<String>,
+    /// Upgrading, provisioning or adopting: settles on its own.
+    pub in_progress: Vec<InProgress>,
 }
+
+impl DevicesState {
+    pub fn new(level: Level) -> Self {
+        Self {
+            level,
+            offline: Vec::new(),
+            pending: Vec::new(),
+            in_progress: Vec::new(),
+        }
+    }
+}
+
+/// unifictl's transition state, `upgrading`, `provisioning` or `adopting`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InProgress {
+    pub name: String,
+    pub state: String,
+}
+
+/// unifictl's state for a device waiting to be adopted.
+const PENDING: &str = "pending";
+/// unifictl's state for a device taking new firmware.
+pub(crate) const UPGRADING: &str = "upgrading";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WifiState {
@@ -80,10 +112,7 @@ pub struct UnifiSnapshot {
 pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapshot {
     let mut snap = UnifiSnapshot {
         wans: Vec::new(),
-        devices: DevicesState {
-            level: Level::Unknown,
-            names: Vec::new(),
-        },
+        devices: DevicesState::new(Level::Unknown),
         wifi: WifiState {
             level: Level::Unknown,
             clients: None,
@@ -115,13 +144,20 @@ pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapsh
                 transitioning,
                 ..
             } => {
-                let mut names: Vec<String> = offline.iter().map(|d| d.name.clone()).collect();
-                names.extend(
-                    transitioning
+                let (pending, in_progress): (Vec<_>, Vec<_>) =
+                    transitioning.iter().partition(|t| t.state == PENDING);
+                snap.devices = DevicesState {
+                    level,
+                    offline: offline.iter().map(|d| d.name.clone()).collect(),
+                    pending: pending.iter().map(|t| t.device.name.clone()).collect(),
+                    in_progress: in_progress
                         .iter()
-                        .map(|t| format!("{} ({})", t.device.name, t.state)),
-                );
-                snap.devices = DevicesState { level, names };
+                        .map(|t| InProgress {
+                            name: t.device.name.clone(),
+                            state: t.state.to_string(),
+                        })
+                        .collect(),
+                };
             }
             StatusArea::Wifi {
                 clients,
@@ -302,13 +338,7 @@ mod tests {
         assert_eq!(s.wans[0].outages_24h, 0);
         assert!(s.wans[1].idle && s.wans[1].connected);
         assert_eq!(s.wans[1].level, Level::Ok);
-        assert_eq!(
-            s.devices,
-            DevicesState {
-                level: Level::Ok,
-                names: vec![]
-            }
-        );
+        assert_eq!(s.devices, DevicesState::new(Level::Ok));
         assert_eq!(s.wifi.clients, Some(14));
         assert_eq!(s.wired.clients, Some(7));
         assert_eq!(s.alarms, Some(3));
@@ -378,9 +408,58 @@ mod tests {
         };
         let s = map_status(&st, now());
         assert_eq!(s.devices.level, Level::Error);
-        assert_eq!(s.devices.names, vec!["SW-Garage", "AP-Salon (upgrading)"]);
+        assert_eq!(s.devices.offline, vec!["SW-Garage"]);
+        assert!(s.devices.pending.is_empty());
+        assert_eq!(
+            s.devices.in_progress,
+            vec![InProgress {
+                name: "AP-Salon".into(),
+                state: "upgrading".into()
+            }]
+        );
         assert_eq!(s.wifi.level, Level::Warn);
         assert_eq!(s.wifi.poor_clients, vec!["Kindle"]);
+    }
+
+    #[test]
+    fn info_is_its_own_level_and_idle_is_ok() {
+        assert_eq!(Level::from(Verdict::Info), Level::Info);
+        assert_eq!(Level::from(Verdict::Idle), Level::Ok);
+        assert_eq!(Level::from(Verdict::Ok), Level::Ok);
+    }
+
+    #[test]
+    fn pending_devices_are_kept_apart_from_those_in_progress() {
+        let st = SiteStatus {
+            controller: None,
+            rows: vec![row(
+                Verdict::Warn,
+                StatusArea::Devices {
+                    online: 4,
+                    total: 7,
+                    offline: vec![],
+                    transitioning: ["pending", "provisioning", "pending"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, state)| DeviceTransition {
+                            device: dref(&format!("AP-{i}")),
+                            state,
+                        })
+                        .collect(),
+                },
+            )],
+        };
+        let d = map_status(&st, now()).devices;
+        assert_eq!(d.level, Level::Warn);
+        assert!(d.offline.is_empty());
+        assert_eq!(d.pending, vec!["AP-0", "AP-2"]);
+        assert_eq!(
+            d.in_progress,
+            vec![InProgress {
+                name: "AP-1".into(),
+                state: "provisioning".into()
+            }]
+        );
     }
 
     #[test]

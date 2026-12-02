@@ -109,10 +109,7 @@ pub fn calm_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
     Stamped {
         data: UnifiSnapshot {
             wans: vec![primary, spare],
-            devices: DevicesState {
-                level: Level::Ok,
-                names: vec![],
-            },
+            devices: DevicesState::new(Level::Ok),
             wifi: WifiState {
                 level: Level::Ok,
                 clients: Some(14),

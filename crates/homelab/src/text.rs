@@ -216,6 +216,56 @@ pub fn percent(pct: f64) -> String {
     format!("{pct:.0}%")
 }
 
+/// "2 do adopcji"
+pub fn devices_pending(n: usize) -> String {
+    format!("{n} do adopcji")
+}
+
+// Notes after a row's or chip's value, for an area at info.
+
+/// The mark of an area at info, in place of `✓`.
+pub const INFO_MARK: &str = "⚠";
+/// Between a value and its note, and between notes.
+pub const NOTE_SEP: &str = " · ";
+/// A volume or pool being repaired.
+pub const REPAIRING: &str = "odbudowa";
+
+/// "2 przerwy": past outages, without the window.
+pub fn outages_note(n: usize) -> String {
+    format!("{n} {}", przerwy(n))
+}
+
+/// "99,8%": cut, not rounded, to one decimal, so it never reads as 100%.
+pub fn availability_note(pct: f64) -> String {
+    let tenths = (pct * 10.0).floor() as i64;
+    format!("{},{}%", tenths / 10, tenths % 10)
+}
+
+/// "Internet 2: 1 przerwa"
+pub fn named(name: &str, note: &str) -> String {
+    format!("{name}: {note}")
+}
+
+/// "1 aktualizuje", "3 aktualizują"
+pub fn upgrading(n: usize) -> String {
+    let verb = if plural(n) == 1 {
+        "aktualizują"
+    } else {
+        "aktualizuje"
+    };
+    format!("{n} {verb}")
+}
+
+/// "1 w konfiguracji": provisioning or adopting.
+pub fn configuring(n: usize) -> String {
+    format!("{n} w konfiguracji")
+}
+
+/// "2 słabe Wi-Fi": clients with a poor Wi-Fi experience.
+pub fn poor_wifi(n: usize) -> String {
+    format!("{n} słabe Wi-Fi")
+}
+
 /// "+2"
 pub fn more_cards(n: usize) -> String {
     format!("+{n}")

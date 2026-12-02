@@ -8,7 +8,7 @@ use tablica_weather::{Condition, PRECIP_THRESHOLD, Weather};
 
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::text;
-use crate::unifi::{DevicesState, Level, UnifiSnapshot};
+use crate::unifi::{Level, UPGRADING, UnifiSnapshot, WanState};
 
 const MAX_CARDS: usize = 3;
 const DETAIL_MAX_CHARS: usize = 40;
@@ -45,7 +45,7 @@ pub struct RightColumn {
     pub rows: Vec<StatusRow>,
     pub cards: Vec<Card>,
     pub more_cards: Option<String>,
-    pub chips: Vec<String>,
+    pub chips: Vec<Chip>,
     pub counts: Option<String>,
 }
 
@@ -70,53 +70,64 @@ pub struct ForecastDay {
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct StatusRow {
-    /// The glyph before the label: `✓`, or `↑`/`⚠` on the grey count rows.
+    /// The glyph before the label: `✓`, `⚠` for an area at info, or `↑`/`⚠`
+    /// on the grey count rows.
     pub mark: &'static str,
     pub label: String,
+    /// Empty when a bare `✓` would stand before the note.
     pub value: String,
+    /// After the value, for an area at info; the template cuts it to fit.
+    pub note: Option<String>,
     pub quiet: bool,
     pub bar_pct: Option<u8>,
+}
+
+/// A healthy area in the problem state: `✓ Dysk 73%`, or `⚠ Internet 13 ms`
+/// with a note.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Chip {
+    pub text: String,
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Card {
     pub headline: String,
     pub detail: Option<String>,
-    pub grey: bool,
+    pub kind: CardKind,
 }
 
-/// Card order: errors, then warnings, then sources without data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Severity {
+/// A card's style, and its order: errors, then warnings, then sources
+/// without data.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum CardKind {
     Error,
     Warn,
     NoData,
 }
 
-fn severity(level: Level) -> Option<Severity> {
+fn severity(level: Level) -> Option<CardKind> {
     match level {
-        Level::Error => Some(Severity::Error),
-        Level::Warn => Some(Severity::Warn),
-        Level::Ok | Level::Unknown => None,
+        Level::Error => Some(CardKind::Error),
+        Level::Warn => Some(CardKind::Warn),
+        Level::Ok | Level::Info | Level::Unknown => None,
     }
 }
 
-/// Cards in source order, each with its severity.
+/// Cards in source order.
 #[derive(Default)]
-struct Cards(Vec<(Severity, Card)>);
+struct Cards(Vec<Card>);
 
 impl Cards {
-    fn push(&mut self, sev: Severity, headline: impl Into<String>, detail: Option<String>) {
-        self.0.push((
-            sev,
-            Card {
-                headline: headline.into(),
-                detail: detail
-                    .filter(|d| !d.is_empty())
-                    .map(|d| text::truncate(&d, DETAIL_MAX_CHARS)),
-                grey: sev == Severity::NoData,
-            },
-        ));
+    fn push(&mut self, kind: CardKind, headline: impl Into<String>, detail: Option<String>) {
+        self.0.push(Card {
+            headline: headline.into(),
+            detail: detail
+                .filter(|d| !d.is_empty())
+                .map(|d| text::truncate(&d, DETAIL_MAX_CHARS)),
+            kind,
+        });
     }
 }
 
@@ -136,13 +147,13 @@ pub fn build_right(inputs: &HealthInputs) -> RightColumn {
         synology_cards(s, &mut cards);
     }
     if let Some(headline) = inputs.twydo_sync {
-        cards.push(Severity::Warn, text::TWYDO_SYNC, Some(headline.to_string()));
+        cards.push(CardKind::Warn, text::TWYDO_SYNC, Some(headline.to_string()));
     }
     let mut cards = cards.0;
-    // Stable: source order is kept within a severity.
-    cards.sort_by_key(|(sev, _)| *sev);
+    // Stable: source order is kept within a kind.
+    cards.sort_by_key(|c| c.kind);
     let more_cards = (cards.len() > MAX_CARDS).then(|| text::more_cards(cards.len() - MAX_CARDS));
-    let cards: Vec<Card> = cards.into_iter().take(MAX_CARDS).map(|(_, c)| c).collect();
+    cards.truncate(MAX_CARDS);
 
     let calm = cards.is_empty();
     let mut col = RightColumn {
@@ -191,7 +202,7 @@ fn live<'a, T>(
                     now.date_naive(),
                 )
             });
-            cards.push(Severity::NoData, no_data, as_of);
+            cards.push(CardKind::NoData, no_data, as_of);
             None
         }
     }
@@ -236,14 +247,17 @@ fn unifi_cards(u: &UnifiSnapshot, now: DateTime<Tz>, cards: &mut Cards) {
             cards.push(sev, text::wan_down(&w.name), join(parts, " · "));
         }
     }
-    let DevicesState { level, names } = &u.devices;
-    if let Some(sev) = severity(*level) {
-        let headline = if names.is_empty() {
-            text::DEVICES_PROBLEM.to_string()
+    let d = &u.devices;
+    if let Some(sev) = severity(d.level) {
+        // Offline first; devices in progress settle on their own.
+        let (headline, names) = if !d.offline.is_empty() {
+            (text::devices_offline(d.offline.len()), d.offline.clone())
+        } else if !d.pending.is_empty() {
+            (text::devices_pending(d.pending.len()), d.pending.clone())
         } else {
-            text::devices_offline(names.len())
+            (text::DEVICES_PROBLEM.to_string(), Vec::new())
         };
-        cards.push(sev, headline, join(names.clone(), ", "));
+        cards.push(sev, headline, join(names, ", "));
     }
     if let Some(sev) = severity(u.wifi.level) {
         let names = u
@@ -275,7 +289,7 @@ fn synology_cards(s: &SynologySnapshot, cards: &mut Cards) {
     joined(&s.backups, text::BACKUPS_PROBLEM, cards);
 }
 
-fn problem(area: &Option<AreaState>) -> Option<(Severity, &AreaState)> {
+fn problem(area: &Option<AreaState>) -> Option<(CardKind, &AreaState)> {
     let a = area.as_ref()?;
     Some((severity(a.level)?, a))
 }
@@ -284,13 +298,55 @@ fn is_unknown(area: &Option<AreaState>) -> bool {
     area.as_ref().is_some_and(|a| a.level == Level::Unknown)
 }
 
+fn is_info(area: &Option<AreaState>) -> bool {
+    area.as_ref().is_some_and(|a| a.level == Level::Info)
+}
+
 fn row(label: &str, value: impl Into<String>) -> StatusRow {
     StatusRow {
         mark: text::OK,
         label: label.to_string(),
         value: value.into(),
+        note: None,
         quiet: false,
         bar_pct: None,
+    }
+}
+
+/// Whether a row or chip's areas are at info, and its note.
+#[derive(Default)]
+struct Info {
+    on: bool,
+    note: Option<String>,
+}
+
+impl Info {
+    fn new(on: bool, notes: Vec<String>) -> Self {
+        Info {
+            on,
+            note: on.then(|| join(notes, text::NOTE_SEP)).flatten(),
+        }
+    }
+
+    fn mark(&self) -> &'static str {
+        if self.on { text::INFO_MARK } else { text::OK }
+    }
+}
+
+/// A row with `value`, or `?` (no mark change, no note) when unknown.
+fn status_row(label: &str, value: Option<String>, info: Info) -> StatusRow {
+    let Some(value) = value else {
+        return row(label, text::UNKNOWN);
+    };
+    let value = if info.note.is_some() && value == text::OK {
+        String::new()
+    } else {
+        value
+    };
+    StatusRow {
+        mark: info.mark(),
+        note: info.note,
+        ..row(label, value)
     }
 }
 
@@ -307,22 +363,88 @@ fn quiet_row(label: &str, mark: &'static str, count: Option<usize>) -> Option<St
     })
 }
 
+/// The WAN whose latency is the Internet value: the first connected one.
+fn value_wan(u: &UnifiSnapshot) -> Option<usize> {
+    u.wans.iter().position(|w| w.connected)
+}
+
 /// The Internet value: the first connected WAN's latency, `✓` without one;
 /// `None` when unknown (no WAN rows, or a non-idle WAN unknown).
 fn internet_value(u: &UnifiSnapshot) -> Option<String> {
     if u.wans.is_empty() || u.wans.iter().any(|w| !w.idle && w.level == Level::Unknown) {
         return None;
     }
-    let latency = u
+    let latency = value_wan(u).and_then(|i| u.wans[i].latency_ms);
+    Some(latency.map_or_else(|| text::OK.to_string(), text::ms))
+}
+
+/// Why a WAN is at info: past outages, else its availability when unifictl
+/// grades it below good, else a latency unifictl grades below good. The
+/// value's own WAN leaves its latency to the value.
+fn wan_note(w: &WanState, own: bool) -> Option<String> {
+    use unifictl::health::{self, Health};
+    if w.outages_24h > 0 {
+        return Some(text::outages_note(w.outages_24h));
+    }
+    let availability = w
+        .availability
+        .filter(|a| health::availability(*a) != Health::Good)
+        .map(text::availability_note);
+    availability.or_else(|| {
+        w.latency_ms
+            .filter(|ms| !own && health::latency(*ms) != Health::Good)
+            .map(text::ms)
+    })
+}
+
+/// Non-idle WANs at info. Notes start with the value's WAN; the others are
+/// named, unless only one WAN is active.
+fn internet_info(u: &UnifiSnapshot) -> Info {
+    let active = u.wans.iter().filter(|w| !w.idle).count();
+    let value = value_wan(u);
+    let mut notes: Vec<(bool, String)> = u
         .wans
         .iter()
-        .find(|w| w.connected)
-        .and_then(|w| w.latency_ms);
-    Some(latency.map_or_else(|| text::OK.to_string(), text::ms))
+        .enumerate()
+        .filter(|(_, w)| !w.idle && w.level == Level::Info)
+        .filter_map(|(i, w)| {
+            let own = Some(i) == value;
+            let note = wan_note(w, own)?;
+            Some(if own || active == 1 {
+                (own, note)
+            } else {
+                (own, text::named(&w.name, &note))
+            })
+        })
+        .collect();
+    // Stable: controller order among the others.
+    notes.sort_by_key(|(own, _)| !own);
+    let on = u.wans.iter().any(|w| !w.idle && w.level == Level::Info);
+    Info::new(on, notes.into_iter().map(|(_, n)| n).collect())
 }
 
 fn network_levels(u: &UnifiSnapshot) -> [Level; 3] {
     [u.devices.level, u.wifi.level, u.wired.level]
+}
+
+/// Devices in progress, one count per kind, and poor Wi-Fi clients.
+fn network_info(u: &UnifiSnapshot) -> Info {
+    let mut notes = Vec::new();
+    if u.devices.level == Level::Info {
+        let all = &u.devices.in_progress;
+        let upgrading = all.iter().filter(|d| d.state == UPGRADING).count();
+        if upgrading > 0 {
+            notes.push(text::upgrading(upgrading));
+        }
+        if all.len() > upgrading {
+            notes.push(text::configuring(all.len() - upgrading));
+        }
+    }
+    let poor = u.wifi.poor_clients.len();
+    if u.wifi.level == Level::Info && poor > 0 {
+        notes.push(text::poor_wifi(poor));
+    }
+    Info::new(network_levels(u).contains(&Level::Info), notes)
 }
 
 /// Wi-Fi plus wired clients; `None` when any network area is unknown.
@@ -335,13 +457,11 @@ fn network_clients(u: &UnifiSnapshot) -> Option<usize> {
 
 fn unifi_rows(u: &UnifiSnapshot) -> Vec<StatusRow> {
     vec![
-        row(
-            text::ROW_INTERNET,
-            internet_value(u).unwrap_or_else(|| text::UNKNOWN.to_string()),
-        ),
-        row(
+        status_row(text::ROW_INTERNET, internet_value(u), internet_info(u)),
+        status_row(
             text::ROW_NETWORK,
-            network_clients(u).map_or_else(|| text::UNKNOWN.to_string(), text::clients),
+            network_clients(u).map(text::clients),
+            network_info(u),
         ),
     ]
 }
@@ -359,6 +479,17 @@ fn unifi_quiet_rows(u: &UnifiSnapshot) -> Vec<StatusRow> {
 
 fn nas_areas(s: &SynologySnapshot) -> [&Option<AreaState>; 4] {
     [&s.system, &s.disks, &s.containers, &s.backups]
+}
+
+/// No NAS area has a note: backups' info is filtered out before this.
+fn nas_info(s: &SynologySnapshot) -> Info {
+    Info::new(nas_areas(s).into_iter().any(is_info), Vec::new())
+}
+
+/// A volume at info is being repaired.
+fn disk_info(s: &SynologySnapshot) -> Info {
+    let on = is_info(&s.volumes);
+    Info::new(on, vec![text::REPAIRING.to_string()])
 }
 
 /// "21/21"; `✓` without Container Manager; `?` when an area is unknown or the
@@ -382,27 +513,49 @@ fn disk_pct(s: &SynologySnapshot) -> Option<f64> {
     s.volume_used_pct
 }
 
+/// A repair the status reported, while the volume list gave no usage: the
+/// verdict is known, only the number is not.
+fn repair_without_usage(s: &SynologySnapshot) -> bool {
+    is_info(&s.volumes) && s.volume_used_pct.is_none()
+}
+
 fn synology_rows(s: &SynologySnapshot) -> Vec<StatusRow> {
-    let disk = match disk_pct(s) {
-        Some(pct) => StatusRow {
-            bar_pct: Some(pct.round().clamp(0.0, 100.0) as u8),
-            ..row(text::ROW_DISK, text::percent(pct))
-        },
-        None => row(text::ROW_DISK, text::UNKNOWN),
+    let pct = disk_pct(s);
+    let value = match pct {
+        Some(p) => Some(text::percent(p)),
+        None if repair_without_usage(s) => Some(text::UNKNOWN.to_string()),
+        None => None,
     };
-    vec![row(text::ROW_NAS, nas_value(s)), disk]
+    let disk = StatusRow {
+        bar_pct: pct.map(|p| p.round().clamp(0.0, 100.0) as u8),
+        ..status_row(text::ROW_DISK, value, disk_info(s))
+    };
+    let nas = nas_value(s);
+    let nas = (nas != text::UNKNOWN).then_some(nas);
+    vec![status_row(text::ROW_NAS, nas, nas_info(s)), disk]
 }
 
 /// A chip: left out when an area has a card, `? label` when one is unknown,
-/// otherwise `✓ label` with its value.
-fn chip(has_card: bool, value: Option<String>, label: &str) -> Option<String> {
+/// otherwise `✓ label` (`⚠` at info) with its value and note.
+fn chip(has_card: bool, value: Option<String>, label: &str, info: Info) -> Option<Chip> {
     if has_card {
         return None;
     }
-    Some(match value {
-        None => format!("{} {label}", text::UNKNOWN),
-        Some(v) if v.is_empty() || v == text::OK => format!("{} {label}", text::OK),
-        Some(v) => format!("{} {label} {v}", text::OK),
+    let Some(v) = value else {
+        return Some(Chip {
+            text: format!("{} {label}", text::UNKNOWN),
+            note: None,
+        });
+    };
+    let mark = info.mark();
+    let text = if v.is_empty() || v == text::OK {
+        format!("{mark} {label}")
+    } else {
+        format!("{mark} {label} {v}")
+    };
+    Some(Chip {
+        text,
+        note: info.note,
     })
 }
 
@@ -410,27 +563,44 @@ fn has_problem(levels: impl IntoIterator<Item = Level>) -> bool {
     levels.into_iter().any(|l| severity(l).is_some())
 }
 
-fn unifi_chips(u: &UnifiSnapshot) -> Vec<String> {
+fn unifi_chips(u: &UnifiSnapshot) -> Vec<Chip> {
     let wan_card = has_problem(u.wans.iter().filter(|w| !w.idle).map(|w| w.level));
     let levels = network_levels(u);
     let network_value = (!levels.contains(&Level::Unknown)).then(String::new);
     [
-        chip(wan_card, internet_value(u), text::ROW_INTERNET),
-        chip(has_problem(levels), network_value, text::ROW_NETWORK),
+        chip(
+            wan_card,
+            internet_value(u),
+            text::ROW_INTERNET,
+            internet_info(u),
+        ),
+        chip(
+            has_problem(levels),
+            network_value,
+            text::ROW_NETWORK,
+            network_info(u),
+        ),
     ]
     .into_iter()
     .flatten()
     .collect()
 }
 
-fn synology_chips(s: &SynologySnapshot) -> Vec<String> {
+fn synology_chips(s: &SynologySnapshot) -> Vec<Chip> {
     let areas = nas_areas(s);
     let nas_card = has_problem(areas.into_iter().flatten().map(|a| a.level));
     let nas_value = (!areas.into_iter().any(is_unknown)).then(String::new);
     let disk_card = has_problem(s.volumes.iter().map(|a| a.level));
     [
-        chip(nas_card, nas_value, text::ROW_NAS),
-        chip(disk_card, disk_pct(s).map(text::percent), text::ROW_DISK),
+        chip(nas_card, nas_value, text::ROW_NAS, nas_info(s)),
+        chip(
+            disk_card,
+            disk_pct(s)
+                .map(text::percent)
+                .or_else(|| repair_without_usage(s).then(String::new)),
+            text::ROW_DISK,
+            disk_info(s),
+        ),
     ]
     .into_iter()
     .flatten()
@@ -512,6 +682,7 @@ fn weather_block(stamped: &Stamped<Weather>, now: DateTime<Tz>) -> Option<Weathe
 mod tests {
     use super::*;
     use crate::test_support::{calm_synology, calm_unifi, sample_weather};
+    use crate::unifi::{DevicesState, InProgress};
     use chrono::TimeZone;
     use chrono_tz::Europe::Warsaw;
 
@@ -574,6 +745,36 @@ mod tests {
 
     fn details(col: &RightColumn) -> Vec<Option<&str>> {
         col.cards.iter().map(|c| c.detail.as_deref()).collect()
+    }
+
+    fn kinds(col: &RightColumn) -> Vec<CardKind> {
+        col.cards.iter().map(|c| c.kind).collect()
+    }
+
+    /// Each chip as one line: "⚠ Internet 13 ms · 2 przerwy".
+    fn chips(col: &RightColumn) -> Vec<String> {
+        col.chips
+            .iter()
+            .map(|c| match &c.note {
+                Some(n) => format!("{} · {n}", c.text),
+                None => c.text.clone(),
+            })
+            .collect()
+    }
+
+    /// (mark, label, value, note) of each row.
+    fn marked(col: &RightColumn) -> Vec<(&str, &str, &str, Option<&str>)> {
+        col.rows
+            .iter()
+            .map(|r| {
+                (
+                    r.mark,
+                    r.label.as_str(),
+                    r.value.as_str(),
+                    r.note.as_deref(),
+                )
+            })
+            .collect()
     }
 
     /// Calm UniFi plus a NAS whose system area warns, to force problem state.
@@ -680,8 +881,8 @@ mod tests {
                 Some("stopped: immich_server, grafana")
             ]
         );
-        assert!(col.cards.iter().all(|c| !c.grey));
-        assert_eq!(col.chips, ["✓ Sieć", "✓ Dysk 73%"]);
+        assert_eq!(kinds(&col), [CardKind::Error, CardKind::Warn]);
+        assert_eq!(chips(&col), ["✓ Sieć", "✓ Dysk 73%"]);
         assert_eq!(col.counts.as_deref(), Some("↑ 1 · ⚠ 3"));
     }
 
@@ -719,7 +920,7 @@ mod tests {
             details(&col),
             [Some("120 ms · 97% w 24h · 2 przerwy w 24h")]
         );
-        assert_eq!(col.chips, ["✓ Sieć"]);
+        assert_eq!(chips(&col), ["✓ Sieć"]);
     }
 
     #[test]
@@ -771,8 +972,8 @@ mod tests {
         assert!(!col.calm);
         assert_eq!(headlines(&col), ["NAS: brak danych"]);
         assert_eq!(details(&col), [Some("stan na 13:45")]);
-        assert!(col.cards[0].grey);
-        assert_eq!(col.chips, ["✓ Internet 13 ms", "✓ Sieć"]);
+        assert_eq!(kinds(&col), [CardKind::NoData]);
+        assert_eq!(chips(&col), ["✓ Internet 13 ms", "✓ Sieć"]);
         assert_eq!(col.counts.as_deref(), Some("⚠ 3"));
         assert!(col.rows.is_empty());
         assert!(col.weather.is_some());
@@ -785,7 +986,7 @@ mod tests {
         let col = build_right(&inputs(None, failing(Some(&u)), None));
         assert_eq!(headlines(&col), ["UniFi: brak danych"]);
         assert_eq!(details(&col), [Some("stan na 14:28")]);
-        assert!(col.cards[0].grey);
+        assert_eq!(kinds(&col), [CardKind::NoData]);
         assert!(col.chips.is_empty());
         assert_eq!(col.counts, None);
     }
@@ -821,13 +1022,13 @@ mod tests {
 
         let mut u = calm_unifi(now());
         u.data.devices = DevicesState {
-            level: Level::Error,
-            names: vec!["SW-Garage".into()],
+            offline: vec!["SW-Garage".into()],
+            ..DevicesState::new(Level::Error)
         };
         let col = build_right(&inputs(None, ok(&u), ok(&s)));
         assert_eq!(headlines(&col), ["1 urządzenie offline"]);
         assert_eq!(details(&col), [Some("SW-Garage")]);
-        assert_eq!(col.chips, ["✓ Internet 13 ms", "? NAS", "✓ Dysk 73%"]);
+        assert_eq!(chips(&col), ["✓ Internet 13 ms", "? NAS", "✓ Dysk 73%"]);
     }
 
     #[test]
@@ -839,7 +1040,7 @@ mod tests {
         let col = build_right(&inputs(None, ok(&u), None));
         assert_eq!(rows(&col)[..2], [("Internet", "?"), ("Sieć", "?")]);
         let col = problem_with_unifi(&u);
-        assert_eq!(col.chips, ["? Internet", "? Sieć", "✓ Dysk 73%"]);
+        assert_eq!(chips(&col), ["? Internet", "? Sieć", "✓ Dysk 73%"]);
     }
 
     #[test]
@@ -848,7 +1049,7 @@ mod tests {
         u.data.wans[0].latency_ms = None;
         let col = build_right(&inputs(None, ok(&u), None));
         assert_eq!(col.rows[0].value, "✓");
-        assert_eq!(problem_with_unifi(&u).chips[0], "✓ Internet");
+        assert_eq!(chips(&problem_with_unifi(&u))[0], "✓ Internet");
     }
 
     #[test]
@@ -912,7 +1113,7 @@ mod tests {
             details(&col),
             [Some("restarting: redis; stopped: loki, n8n")]
         );
-        assert!(col.cards.iter().all(|c| !c.grey));
+        assert_eq!(kinds(&col), [CardKind::Warn]);
     }
 
     #[test]
@@ -968,7 +1169,7 @@ mod tests {
             ["Wi-Fi: problemy", "Sieć przewodowa: problemy"]
         );
         assert_eq!(details(&col), [Some("Kindle, TV, Echo"), None]);
-        assert_eq!(col.chips, ["✓ Internet 13 ms"]);
+        assert_eq!(chips(&col), ["✓ Internet 13 ms"]);
     }
 
     #[test]
@@ -1018,7 +1219,7 @@ mod tests {
         assert!(!col.calm);
         assert_eq!(headlines(&col), ["Twydo: synchronizacja"]);
         assert_eq!(details(&col), [Some("Sync stalled")]);
-        assert!(!col.cards[0].grey);
+        assert_eq!(kinds(&col), [CardKind::Warn]);
     }
 
     #[test]
@@ -1087,6 +1288,279 @@ mod tests {
     }
 
     #[test]
+    fn offline_card_counts_offline_devices_only() {
+        let mut u = calm_unifi(now());
+        u.data.devices = DevicesState {
+            offline: vec!["SW-Garage".into()],
+            pending: vec!["AP-Nowy".into()],
+            in_progress: vec![in_progress("AP-Salon", "upgrading")],
+            ..DevicesState::new(Level::Error)
+        };
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(headlines(&col), ["1 urządzenie offline"]);
+        assert_eq!(details(&col), [Some("SW-Garage")]);
+        assert_eq!(kinds(&col), [CardKind::Error]);
+    }
+
+    #[test]
+    fn pending_devices_get_a_warn_card() {
+        let mut u = calm_unifi(now());
+        u.data.devices = DevicesState {
+            pending: vec!["AP-Nowy".into(), "SW-Biuro".into()],
+            in_progress: vec![in_progress("AP-Salon", "upgrading")],
+            ..DevicesState::new(Level::Warn)
+        };
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(headlines(&col), ["2 do adopcji"]);
+        assert_eq!(details(&col), [Some("AP-Nowy, SW-Biuro")]);
+        assert_eq!(kinds(&col), [CardKind::Warn]);
+        assert_eq!(chips(&col), ["✓ Internet 13 ms"]);
+    }
+
+    fn in_progress(name: &str, state: &str) -> InProgress {
+        InProgress {
+            name: name.into(),
+            state: state.into(),
+        }
+    }
+
+    #[test]
+    fn devices_in_progress_and_poor_wifi_mark_the_network_row() {
+        let mut u = calm_unifi(now());
+        u.data.devices = DevicesState {
+            in_progress: vec![
+                in_progress("AP-Salon", "upgrading"),
+                in_progress("AP-Garaż", "provisioning"),
+                in_progress("AP-Strych", "adopting"),
+            ],
+            ..DevicesState::new(Level::Info)
+        };
+        u.data.wifi.level = Level::Info;
+        u.data.wifi.poor_clients = vec!["Kindle".into(), "TV".into()];
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert!(col.calm);
+        assert_eq!(
+            marked(&col)[1],
+            (
+                "⚠",
+                "Sieć",
+                "21 klientów",
+                Some("1 aktualizuje · 2 w konfiguracji · 2 słabe Wi-Fi")
+            )
+        );
+        assert_eq!(marked(&col)[0], ("✓", "Internet", "13 ms", None));
+
+        let col = problem_with_unifi(&u);
+        assert_eq!(
+            chips(&col)[1],
+            "⚠ Sieć · 1 aktualizuje · 2 w konfiguracji · 2 słabe Wi-Fi"
+        );
+    }
+
+    #[test]
+    fn network_info_without_a_known_cause_is_a_bare_mark() {
+        let mut u = calm_unifi(now());
+        u.data.wired.level = Level::Info;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[1], ("⚠", "Sieć", "21 klientów", None));
+        assert_eq!(chips(&problem_with_unifi(&u))[1], "⚠ Sieć");
+    }
+
+    #[test]
+    fn past_outages_mark_the_internet_row_without_a_card() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].outages_24h = 2;
+        u.data.wans[0].availability = Some(99.2);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert!(col.calm, "{:?}", col.cards);
+        assert_eq!(
+            marked(&col)[0],
+            ("⚠", "Internet", "13 ms", Some("2 przerwy"))
+        );
+        assert_eq!(
+            chips(&problem_with_unifi(&u))[0],
+            "⚠ Internet 13 ms · 2 przerwy"
+        );
+    }
+
+    #[test]
+    fn availability_note_has_one_decimal_and_never_reads_100() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].availability = Some(99.85);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0].3, Some("99,8%"));
+        u.data.wans[0].availability = Some(99.89);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0].3, Some("99,8%"));
+        assert_eq!(text::availability_note(99.96), "99,9%");
+        assert_eq!(text::availability_note(97.0), "97,0%");
+    }
+
+    #[test]
+    fn fair_latency_is_the_value_with_no_note() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].latency_ms = Some(62);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0], ("⚠", "Internet", "62 ms", None));
+    }
+
+    /// The first WAN's latency stays the value; a slow second WAN is named
+    /// with its own latency, the only thing that explains its info.
+    #[test]
+    fn fair_latency_on_another_wan_is_a_named_note() {
+        let mut u = calm_unifi(now());
+        let w2 = &mut u.data.wans[1];
+        w2.idle = false;
+        w2.connected = true;
+        w2.level = Level::Info;
+        w2.latency_ms = Some(62);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(
+            marked(&col)[0],
+            ("⚠", "Internet", "13 ms", Some("Internet 2: 62 ms"))
+        );
+        assert_eq!(
+            chips(&problem_with_unifi(&u))[0],
+            "⚠ Internet 13 ms · Internet 2: 62 ms"
+        );
+
+        // Outages explain it better than the latency.
+        u.data.wans[1].outages_24h = 1;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0].3, Some("Internet 2: 1 przerwa"));
+    }
+
+    #[test]
+    fn a_note_about_another_wan_names_it() {
+        let mut u = calm_unifi(now());
+        let w2 = &mut u.data.wans[1];
+        w2.idle = false;
+        w2.connected = true;
+        w2.level = Level::Info;
+        w2.outages_24h = 1;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(
+            marked(&col)[0],
+            ("⚠", "Internet", "13 ms", Some("Internet 2: 1 przerwa"))
+        );
+
+        // Both WANs with notes: the value's own WAN goes first, unnamed.
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].outages_24h = 3;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0].3, Some("3 przerwy · Internet 2: 1 przerwa"));
+    }
+
+    #[test]
+    fn the_only_active_wan_is_never_named() {
+        let mut u = calm_unifi(now());
+        u.data.wans.swap(0, 1);
+        u.data.wans[1].level = Level::Info;
+        u.data.wans[1].outages_24h = 5;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0].3, Some("5 przerw"));
+    }
+
+    #[test]
+    fn info_wan_without_a_field_to_explain_it_is_a_bare_mark() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].latency_ms = None;
+        u.data.wans[0].availability = None;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0], ("⚠", "Internet", "✓", None));
+    }
+
+    #[test]
+    fn a_tick_value_gives_way_to_the_note() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].latency_ms = None;
+        u.data.wans[0].outages_24h = 2;
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0], ("⚠", "Internet", "", Some("2 przerwy")));
+        assert_eq!(chips(&problem_with_unifi(&u))[0], "⚠ Internet · 2 przerwy");
+    }
+
+    #[test]
+    fn unknown_area_keeps_its_question_mark_and_no_note() {
+        let mut u = calm_unifi(now());
+        u.data.wans[0].level = Level::Info;
+        u.data.wans[0].outages_24h = 2;
+        let mut third = u.data.wans[0].clone();
+        third.name = "Internet 3".into();
+        third.level = Level::Unknown;
+        u.data.wans.push(third);
+        let col = build_right(&inputs(None, ok(&u), None));
+        assert_eq!(marked(&col)[0], ("✓", "Internet", "?", None));
+        assert_eq!(chips(&problem_with_unifi(&u))[0], "? Internet");
+    }
+
+    #[test]
+    fn a_repair_marks_the_disk_row() {
+        let mut s = calm_synology(now());
+        s.data.volumes = area(Level::Info, &["volume_1 repairing"]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert!(col.calm);
+        assert_eq!(
+            marked(&col),
+            [
+                ("✓", "NAS", "21/21", None),
+                ("⚠", "Dysk", "73%", Some("odbudowa"))
+            ]
+        );
+        assert_eq!(col.rows[1].bar_pct, Some(73));
+
+        s.data.containers = area(Level::Warn, &["stopped: grafana"]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(chips(&col), ["⚠ Dysk 73% · odbudowa"]);
+    }
+
+    /// The status rated a repair, but the volume list failed: the repair is
+    /// still known, only the usage is not.
+    #[test]
+    fn a_repair_without_usage_keeps_its_mark_and_note() {
+        let mut s = calm_synology(now());
+        s.data.volumes = area(Level::Info, &["volume_1 repairing"]);
+        s.data.volume_used_pct = None;
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(marked(&col)[1], ("⚠", "Dysk", "?", Some("odbudowa")));
+        assert_eq!(col.rows[1].bar_pct, None);
+
+        s.data.containers = area(Level::Warn, &["stopped: grafana"]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(chips(&col), ["⚠ Dysk · odbudowa"]);
+    }
+
+    #[test]
+    fn missing_usage_or_an_unknown_verdict_is_a_question_mark() {
+        let mut s = calm_synology(now());
+        s.data.volume_used_pct = None;
+        s.data.containers = area(Level::Warn, &["stopped: grafana"]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(chips(&col), ["? Dysk"]);
+        s.data.containers = area(Level::Ok, &[]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(marked(&col)[1], ("✓", "Dysk", "?", None));
+
+        s.data.volume_used_pct = Some(73.0);
+        s.data.volumes = area(Level::Unknown, &[]);
+        let col = build_right(&inputs(None, None, ok(&s)));
+        assert_eq!(marked(&col)[1], ("✓", "Dysk", "?", None));
+    }
+
+    #[test]
+    fn card_kinds_serialize_for_the_template() {
+        let k = |kind| serde_json::to_value(kind).unwrap();
+        assert_eq!(k(CardKind::Error), "error");
+        assert_eq!(k(CardKind::Warn), "warn");
+        assert_eq!(k(CardKind::NoData), "nodata");
+    }
+
+    #[test]
     fn plurals() {
         assert_eq!(text::devices_offline(1), "1 urządzenie offline");
         assert_eq!(text::devices_offline(2), "2 urządzenia offline");
@@ -1098,6 +1572,18 @@ mod tests {
         assert_eq!(text::przerwy(5), "przerw");
         assert_eq!(text::clients(1), "1 klient");
         assert_eq!(text::clients(21), "21 klientów");
+        assert_eq!(text::devices_pending(1), "1 do adopcji");
+        assert_eq!(text::devices_pending(12), "12 do adopcji");
+        assert_eq!(text::upgrading(1), "1 aktualizuje");
+        assert_eq!(text::upgrading(3), "3 aktualizują");
+        assert_eq!(text::upgrading(5), "5 aktualizuje");
+        assert_eq!(text::configuring(2), "2 w konfiguracji");
+        assert_eq!(text::poor_wifi(2), "2 słabe Wi-Fi");
+        assert_eq!(text::outages_note(1), "1 przerwa");
+        assert_eq!(
+            text::named("Internet 2", "1 przerwa"),
+            "Internet 2: 1 przerwa"
+        );
     }
 
     #[test]

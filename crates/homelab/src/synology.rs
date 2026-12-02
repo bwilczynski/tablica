@@ -17,7 +17,8 @@ use crate::unifi::Level;
 impl From<Verdict> for Level {
     fn from(v: Verdict) -> Self {
         match v {
-            Verdict::Ok | Verdict::Info => Level::Ok,
+            Verdict::Ok => Level::Ok,
+            Verdict::Info => Level::Info,
             Verdict::Warn => Level::Warn,
             Verdict::Error => Level::Error,
             Verdict::Unknown => Level::Unknown,
@@ -56,6 +57,14 @@ fn area_state(rows: &[StatusRow], area: StatusArea) -> Option<AreaState> {
     })
 }
 
+/// Backups' info is the permanent `checking` state: never shown, so `Ok`.
+fn quiet_info(mut area: Option<AreaState>) -> Option<AreaState> {
+    if let Some(a) = area.as_mut().filter(|a| a.level == Level::Info) {
+        a.level = Level::Ok;
+    }
+    area
+}
+
 /// Maps the NAS status report (the `Updates` row is ignored) and the two
 /// list reads. Fails when no area could be read at all.
 pub fn map_status(
@@ -68,7 +77,7 @@ pub fn map_status(
     let volumes_state = area_state(rows, StatusArea::Volumes);
     let disks = area_state(rows, StatusArea::Disks);
     let containers_state = area_state(rows, StatusArea::Containers);
-    let backups = area_state(rows, StatusArea::Backups);
+    let backups = quiet_info(area_state(rows, StatusArea::Backups));
 
     let all_unknown = [&system, &volumes_state, &disks, &containers_state, &backups]
         .into_iter()
@@ -214,11 +223,21 @@ mod tests {
     }
 
     #[test]
-    fn backup_checking_is_not_a_problem() {
-        assert_eq!(Level::from(Verdict::Info), Level::Ok);
+    fn verdicts_map_to_levels() {
+        assert_eq!(Level::from(Verdict::Info), Level::Info);
         assert_eq!(Level::from(Verdict::Warn), Level::Warn);
         assert_eq!(Level::from(Verdict::Error), Level::Error);
         assert_eq!(Level::from(Verdict::Unknown), Level::Unknown);
+    }
+
+    /// `checking` is a permanent state: its info is never shown.
+    #[test]
+    fn backup_info_stays_ok_and_a_repair_is_info() {
+        let mut st = calm();
+        st.rows[1] = row(StatusArea::Volumes, Verdict::Info, &["volume_1 repairing"]);
+        let s = map_status(&st, None, None).unwrap();
+        assert_eq!(s.backups.unwrap().level, Level::Ok);
+        assert_eq!(s.volumes.unwrap().level, Level::Info);
     }
 
     #[test]

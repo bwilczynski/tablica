@@ -313,7 +313,7 @@ fn worst_case_view() -> View {
         w.outages_24h = 14;
     }
     unifi.data.devices.level = Level::Error;
-    unifi.data.devices.names = (0..9).map(|i| format!("Access Point Piętro {i}")).collect();
+    unifi.data.devices.offline = (0..9).map(|i| format!("Access Point Piętro {i}")).collect();
     unifi.data.wifi.level = Level::Warn;
     unifi.data.wired.level = Level::Warn;
     unifi.data.updates = Some(12);
@@ -353,6 +353,196 @@ fn worst_case_view() -> View {
         template: "homelab.html",
         context: minijinja::Value::from_serialize(&v),
     }
+}
+
+/// A split view with one card of each kind (error, warn, no data) and an
+/// Internet chip carrying `⚠` and a note too long for the column.
+fn crowded_view() -> View {
+    let now = sample_now(SampleState::Calm);
+    let mut unifi = calm_unifi(now);
+    let [primary, spare] = &mut unifi.data.wans[..] else {
+        unreachable!()
+    };
+    primary.level = Level::Info;
+    primary.outages_24h = 2;
+    spare.idle = false;
+    spare.connected = true;
+    spare.level = Level::Info;
+    spare.latency_ms = Some(31);
+    spare.availability = Some(99.12);
+    unifi.data.devices.level = Level::Error;
+    unifi.data.devices.offline = vec!["SW-Garaż".into()];
+    unifi.data.wired.level = Level::Warn;
+    unifi.data.updates = Some(1);
+    let synology = calm_synology(now);
+    let (twydo, weather) = (sample_twydo(now), sample_weather(now));
+    let v = view::build(
+        now,
+        Some(&sample_config()),
+        ViewInputs {
+            twydo: Some(&twydo),
+            weather: Some(&weather),
+            unifi: SourceInput {
+                data: Some(&unifi),
+                failing: false,
+            },
+            synology: SourceInput {
+                data: Some(&synology),
+                failing: true,
+            },
+        },
+    );
+    as_view(&v)
+}
+
+/// A calm split view whose Internet and Sieć rows carry `⚠` and notes too
+/// long for the 306 px column, and whose disk is being repaired.
+fn info_rows_view() -> View {
+    let now = sample_now(SampleState::Calm);
+    let mut unifi = calm_unifi(now);
+    let [primary, spare] = &mut unifi.data.wans[..] else {
+        unreachable!()
+    };
+    primary.level = Level::Info;
+    primary.outages_24h = 2;
+    spare.idle = false;
+    spare.connected = true;
+    spare.level = Level::Info;
+    spare.outages_24h = 7;
+    unifi.data.devices.level = Level::Info;
+    unifi.data.devices.in_progress = ["upgrading", "provisioning"]
+        .iter()
+        .map(|state| crate::unifi::InProgress {
+            name: "AP".into(),
+            state: state.to_string(),
+        })
+        .collect();
+    unifi.data.wifi.level = Level::Info;
+    unifi.data.wifi.poor_clients = vec!["Kindle".into(), "TV".into(), "Echo".into()];
+    let mut synology = calm_synology(now);
+    synology.data.volumes = Some(AreaState {
+        level: Level::Info,
+        problems: vec!["volume_1 repairing".into()],
+    });
+    let (twydo, weather) = (sample_twydo(now), sample_weather(now));
+    let v = view::build(
+        now,
+        Some(&sample_config()),
+        ViewInputs {
+            twydo: Some(&twydo),
+            weather: Some(&weather),
+            unifi: SourceInput {
+                data: Some(&unifi),
+                failing: false,
+            },
+            synology: SourceInput {
+                data: Some(&synology),
+                failing: false,
+            },
+        },
+    );
+    as_view(&v)
+}
+
+/// The right column's content edges in the split view: `.R` starts after the
+/// 450 px task column and has 22 px padding.
+const R_LEFT: u32 = 472;
+const R_RIGHT: u32 = 778;
+
+/// Vertical runs of one grey at least `min` px tall in column `x`, top to
+/// bottom, white left out.
+fn runs(px: &[u8], x: u32, min: u32) -> Vec<(u8, std::ops::Range<u32>)> {
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < 480 {
+        let v = px[(y * 800 + x) as usize];
+        let start = y;
+        while y < 480 && px[(y * 800 + x) as usize] == v {
+            y += 1;
+        }
+        if v != 255 && y - start >= min {
+            out.push((v, start..y));
+        }
+    }
+    out
+}
+
+#[test]
+fn crowded_split_view_draws_each_card_in_its_grey() {
+    let view = crowded_view();
+    let html = html(&view);
+    for kind in ["error", "warn", "nodata"] {
+        assert!(
+            html.contains(&format!(r#"<div class="prob {kind}">"#)),
+            "{kind}: {html}"
+        );
+    }
+    assert!(html.contains("⚠ Internet 13 ms"), "{html}");
+    assert!(html.contains("Internet 2: 99,1%"), "{html}");
+    assert!(!html.contains("grey"), "{html}");
+
+    let px = pixels(&view);
+    // Quantised: the 2-bit panel draws only its four greys.
+    assert!(px.iter().all(|p| [0, 85, 170, 255].contains(p)));
+    // Inside each card's left padding, below its rounded corner.
+    let cards = runs(&px, R_LEFT + 4, 30);
+    let greys: Vec<u8> = cards.iter().map(|(v, _)| *v).collect();
+    assert_eq!(greys, [0, 170, 85], "{cards:?}");
+    // Text: white on the error and no-data cards, black on the warn card.
+    // Clear of the rounded corners on the right.
+    let text = |ys: &std::ops::Range<u32>, grey: u8| {
+        ys.clone()
+            .any(|y| (R_LEFT + 50..R_RIGHT - 8).any(|x| px[(y * 800 + x) as usize] == grey))
+    };
+    assert!(text(&cards[0].1, 255), "error card text");
+    assert!(text(&cards[1].1, 0), "warn card text");
+    assert!(!text(&cards[1].1, 255), "warn card has no white");
+    assert!(text(&cards[2].1, 255), "no-data card text");
+    // The icon, in the card's text colour.
+    let icon = |ys: &std::ops::Range<u32>, grey: u8| {
+        ys.clone()
+            .any(|y| (R_LEFT + 12..R_LEFT + 42).any(|x| px[(y * 800 + x) as usize] == grey))
+    };
+    assert!(icon(&cards[0].1, 255) && icon(&cards[1].1, 0) && icon(&cards[2].1, 255));
+    // The chips' long note is cut at the column's edge.
+    let chips_top = cards[2].1.end;
+    assert!(ink(&px, R_LEFT..R_RIGHT, chips_top..470));
+    assert!(!ink(&px, R_RIGHT + 1..800, chips_top..480));
+}
+
+#[test]
+fn error_icon_is_an_octagon_and_icons_follow_the_card_colour() {
+    let dir = templates_dir().join("icons");
+    let error = std::fs::read_to_string(dir.join("error.svg")).unwrap();
+    assert!(
+        error.contains("<polygon") || error.contains("<path"),
+        "{error}"
+    );
+    for icon in ["error.svg", "warn.svg", "clock.svg"] {
+        let svg = std::fs::read_to_string(dir.join(icon)).unwrap();
+        assert!(svg.contains(r#"stroke="currentColor""#), "{icon}: {svg}");
+        assert!(!svg.contains("#fff"), "{icon}: {svg}");
+    }
+}
+
+#[test]
+fn info_rows_cut_their_notes_inside_the_column() {
+    let view = info_rows_view();
+    let html = html(&view);
+    assert!(html.contains("⚠ Internet"), "{html}");
+    assert!(html.contains("⚠ Sieć"), "{html}");
+    assert!(html.contains("⚠ Dysk"), "{html}");
+    assert!(html.contains("odbudowa"), "{html}");
+    let px = pixels(&view);
+    // The whole right column, top to bottom, stays inside its padding.
+    assert!(!ink(&px, R_RIGHT + 1..800, 0..480));
+    // The Dysk bar is still drawn: its 90 px border, black, in the column.
+    let bar = (0..480).any(|y| {
+        px[(y * 800 + R_LEFT) as usize..(y * 800 + R_RIGHT) as usize]
+            .windows(86)
+            .any(|w| w.iter().all(|&p| p == 0))
+    });
+    assert!(bar, "no disk bar");
 }
 
 /// Every source configured and calm, but nothing fetched yet.
@@ -416,6 +606,8 @@ fn write_previews() {
         ("empty-today", empty_today_view()),
         ("upcoming", upcoming_view()),
         ("long-titles", long_titles_view()),
+        ("crowded", crowded_view()),
+        ("info-rows", info_rows_view()),
     ];
     for (name, view) in jobs {
         let png = r.render("homelab", &view, BitDepth::Two).unwrap();

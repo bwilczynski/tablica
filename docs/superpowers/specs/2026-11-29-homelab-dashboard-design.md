@@ -207,6 +207,11 @@ family dashboard.
   | Aktualizacje (grey) | count of UniFi devices with a firmware update. The row is hidden at 0 | unifictl `updates` |
   | Alarmy (grey) | high/very-high system-log events in 24h (mostly IPS) | unifictl `alarms` count |
 
+  > **Superseded in part** by [2026-12-02-actionable-warnings-design.md](2026-12-02-actionable-warnings-design.md): an area at `info`
+  > gets `⚠` instead of the tick, on its row here and on its chip in the problem state,
+  > with a short note after the value (Internet: past outages or availability, naming any
+  > other WAN; Sieć: devices in progress and poor Wi-Fi; Dysk: `odbudowa`).
+
   An area that came back `unknown` while the rest of its source was read shows `?` as
   its value. It gets no card.
 
@@ -232,6 +237,12 @@ Tablica enters this state when at least one problem exists (rules below).
   (`stopped: immich_server, grafana`). These strings are English, and like Twydo's sync headline
   they are **shown as is** in the small detail line. Headlines are always Polish. At
   most 3 cards, then `+N` on the last line.
+
+  > **Superseded in part** by [2026-12-02-actionable-warnings-design.md](2026-12-02-actionable-warnings-design.md): cards are styled by
+  > kind. Error is black with white text and an octagon icon, warn is light grey (`#aaa`)
+  > with black text and the triangle, no data stays dark grey (`#555`) with the clock.
+  > Pending devices get their own warn card (`N do adopcji`); the offline card counts
+  > offline devices only.
 - **WAN cards:**
   - A **disconnected** WAN (warn/error, not `idle`): `<name> nie działa`, detail
     `od HH:MM` from its `downtime`, plus `działa <other name>` when another WAN is
@@ -239,10 +250,19 @@ Tablica enters this state when at least one problem exists (rules below).
   - A **connected** WAN with warn/error (latency, availability, past outages in 24h, or an
     error it inherits from the subsystem): `<name>: słabe łącze`, detail with whichever
     applies (`120 ms`, `97% w 24h`, `2 przerwy w 24h`).
+
+  > **Superseded** by [2026-12-02-actionable-warnings-design.md](2026-12-02-actionable-warnings-design.md): unifictl now rates past
+  > outages, availability under 99.9% (graded after rounding to two decimals, so 99.899%
+  > is good) and a fair latency `info`, so a connected WAN gets a card only for a poor
+  > latency or the controller's own `wan`/`www` status. The rest is a `⚠` and a note on
+  > the Internet row or chip.
 - **Healthy areas** go into one line at the bottom, as chips, plus the grey counts
   `↑ 1 · ⚑ 3`. Each chip groups library areas, and a chip is drawn only when **all** its
   areas are ok/info/idle. A chip with any area that has a card, or that is unknown, is
   left out (the card or the `?` says why):
+
+  > **Superseded in part** by [2026-12-02-actionable-warnings-design.md](2026-12-02-actionable-warnings-design.md): ok and idle still
+  > draw `✓`, but an area at `info` draws `⚠` and a note after the chip's value.
 
   | Chip | Areas |
   |---|---|
@@ -252,6 +272,13 @@ Tablica enters this state when at least one problem exists (rules below).
   | Dysk 73% | synoctl `volumes` |
 
 ### What counts as a problem
+
+> **Superseded** by [2026-12-02-actionable-warnings-design.md](2026-12-02-actionable-warnings-design.md): warn and error mean wrong
+> now and worth acting on, and get a card. `info` (history, something in progress) marks
+> the area's row or chip `⚠` instead. unifictl's past outages, availability, fair latency,
+> devices in progress, poor Wi-Fi and alarms are `info`; synoctl's degraded volume is
+> `error` and a repair `info`. UniFi alarms and updates and synoctl's backup `checking`
+> stay `ok`.
 
 - An area whose verdict is **warn** or **error** gets a card. This uses the libraries'
   own verdicts and adds no thresholds. This covers UniFi `devices` (offline or
