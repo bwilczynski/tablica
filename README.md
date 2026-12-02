@@ -21,8 +21,8 @@ configured once.
   start time, cancelled lessons struck through and substitutions flagged. Tests and
   other lesson-linked events appear beneath the subject. Meetings and other school
   events appear in a separate section. A second day is summarised when space permits.
-- **Weather:** current temperature and conditions from Open-Meteo, today's high and low,
-  and when rain or snow is likely.
+- **Weather:** in the header, shared with the homelab dashboard: current temperature and
+  conditions from Open-Meteo, today's high and low, and when rain or snow is likely.
 - **Follows the day:** in the morning it features today's lessons; after a configurable
   time (`switch_at`) it moves on to the next school day and tomorrow's forecast.
 
@@ -113,22 +113,23 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: tasks on the left, with overdue and today in larger rows above tomorrow and Tuesday and one task done today struck through, large weather, a forecast and one row per homelab area on the right">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left, with overdue and today in larger rows above tomorrow and Tuesday and one task done today struck through, a three-day forecast and one row per homelab area on the right">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
 
 - **Tasks:** overdue, today, tomorrow and the day after, from a [Twydo](#twydo-pairing)
   gateway. Tasks completed today stay on the list, struck through.
-- **Weather:** large while all is well, with a three-day forecast (Open-Meteo).
+- **Weather:** current conditions in the header, with a three-day forecast while all
+  is well (Open-Meteo).
 - **Homelab health:** one row per area (internet, network, NAS containers, disk), from
-  UniFi and a Synology NAS. When something breaks, the weather shrinks to a line and
-  problem cards take its place.
+  UniFi and a Synology NAS. When something breaks, problem cards take the forecast's
+  place.
 - **Quiet by design:** a source that cannot be reached keeps its last good data with a
   "stan na …" note, or shows a grey "brak danych" card on a cold start.
 
 <p align="center">
-  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: weather shrunk to one line, a black error card for a down internet link, light grey warning cards for the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black error card for a down internet link, dotted grey warning cards for the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
 </p>
 
 <p align="center"><em>The same dashboard with problems (sample data).</em></p>
@@ -136,7 +137,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 What counts as a problem:
 
 - An area the UniFi or Synology libraries rate warn or error gets a card (at most 3,
-  worst first, then `+N`): black for an error, light grey for a warning. Tablica adds no
+  worst first, then `+N`): black for an error, dotted grey for a warning. Tablica adds no
   thresholds of its own.
 - An area rated info (past Internet outages, a device upgrading, a volume being
   repaired) gets no card: its row or chip shows `⚠` and a short note instead.
