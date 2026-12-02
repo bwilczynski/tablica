@@ -47,13 +47,11 @@ fn weekday_idx(d: NaiveDate) -> usize {
     d.weekday().num_days_from_monday() as usize
 }
 
-/// "Środa, 25 listopada"
-pub fn date_header(d: NaiveDate) -> String {
-    format!(
-        "{}, {} {}",
-        WEEKDAYS_LONG[weekday_idx(d)],
-        d.day(),
-        MONTHS_GENITIVE[d.month0() as usize]
+/// The header's two date parts: ("Środa,", "25 listopada").
+pub fn date_parts(d: NaiveDate) -> (String, String) {
+    (
+        format!("{},", WEEKDAYS_LONG[weekday_idx(d)]),
+        format!("{} {}", d.day(), MONTHS_GENITIVE[d.month0() as usize]),
     )
 }
 
@@ -108,14 +106,19 @@ pub fn range(a: NaiveTime, b: NaiveTime) -> String {
     format!("{}–{}", hm(a), hm(b))
 }
 
-/// Rounded whole degrees; never prints "-0".
+/// Rounded whole degrees with a true minus sign; never prints "-0".
 pub fn temp(c: f32) -> String {
     let r = c.round() as i32;
-    format!("{r}°")
+    if r < 0 {
+        format!("−{}°", -r)
+    } else {
+        format!("{r}°")
+    }
 }
 
+/// "↑6° ↓1°", as on the homelab dashboard.
 pub fn high_low(max: f32, min: f32) -> String {
-    format!("maks. {} min. {}", temp(max), temp(min))
+    format!("↑{} ↓{}", temp(max), temp(min))
 }
 
 pub fn condition(c: Condition) -> &'static str {
@@ -213,7 +216,10 @@ mod tests {
 
     #[test]
     fn date_header_uses_genitive() {
-        assert_eq!(date_header(d(2026, 11, 25)), "Środa, 25 listopada");
+        assert_eq!(
+            date_parts(d(2026, 11, 25)),
+            ("Środa,".to_string(), "25 listopada".to_string())
+        );
         let months = [
             "stycznia",
             "lutego",
@@ -229,7 +235,7 @@ mod tests {
             "grudnia",
         ];
         for (i, m) in months.iter().enumerate() {
-            let s = date_header(d(2026, i as u32 + 1, 1));
+            let s = date_parts(d(2026, i as u32 + 1, 1)).1;
             assert!(s.ends_with(&format!("1 {m}")), "{s}");
         }
     }
@@ -260,8 +266,8 @@ mod tests {
     fn temps() {
         assert_eq!(temp(4.4), "4°");
         assert_eq!(temp(-0.4), "0°");
-        assert_eq!(temp(-1.6), "-2°");
-        assert_eq!(high_low(6.0, 1.0), "maks. 6° min. 1°");
+        assert_eq!(temp(-1.6), "−2°");
+        assert_eq!(high_low(6.0, -1.0), "↑6° ↓−1°");
     }
 
     #[test]
