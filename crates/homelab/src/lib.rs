@@ -14,6 +14,7 @@ mod text;
 pub mod twydo;
 pub mod unifi;
 pub mod view;
+pub mod weather_view;
 
 pub use dashboard::{HomelabCaches, HomelabDashboard};
 pub use twydo::client::pair as twydo_pair;

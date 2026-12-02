@@ -1,28 +1,23 @@
-//! The right column of the homelab dashboard: weather and homelab health.
+//! The right column of the homelab dashboard: forecast tiles and homelab health.
 
-use chrono::{DateTime, Days, Timelike, Utc};
+use chrono::DateTime;
 use chrono_tz::Tz;
 use serde::Serialize;
-use tablica_core::cache::{Stamped, is_stale};
-use tablica_weather::{Condition, PRECIP_THRESHOLD, Weather};
+use tablica_core::cache::Stamped;
 
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::text;
 use crate::unifi::{Level, UPGRADING, UnifiSnapshot, WanState};
+use crate::weather_view::ForecastDay;
 
 const MAX_CARDS: usize = 3;
 const DETAIL_MAX_CHARS: usize = 40;
 const WIFI_DETAIL_NAMES: usize = 3;
-const FORECAST_DAYS: u64 = 3;
 /// UniFi's availability window that earns the "w 24h" label.
 const DAY_WINDOW_S: i64 = 86400;
 
-/// Older than this (two 30-minute polls), the weather carries a "stan na" note.
-pub const WEATHER_STALE_AFTER: chrono::Duration = chrono::Duration::minutes(60);
-
 pub struct HealthInputs<'a> {
     pub now: DateTime<Tz>,
-    pub weather: Option<&'a Stamped<Weather>>,
     /// `None`: not configured.
     pub unifi: Option<SourceInput<'a, UnifiSnapshot>>,
     pub synology: Option<SourceInput<'a, SynologySnapshot>>,
@@ -41,31 +36,15 @@ pub struct RightColumn {
     pub calm: bool,
     /// The heading above `rows`.
     pub label: &'static str,
-    pub weather: Option<WeatherBlock>,
+    /// The calm state's forecast tiles; filled by the view from the weather.
+    pub forecast: Vec<ForecastDay>,
+    /// The heading above `forecast`.
+    pub forecast_label: &'static str,
     pub rows: Vec<StatusRow>,
     pub cards: Vec<Card>,
     pub more_cards: Option<String>,
     pub chips: Vec<Chip>,
     pub counts: Option<String>,
-}
-
-#[derive(Serialize, Debug, Clone, PartialEq)]
-pub struct WeatherBlock {
-    /// One of `clear|partly-cloudy|cloudy|fog|rain|snow|storm`.
-    pub icon: &'static str,
-    pub temp: String,
-    pub condition: String,
-    pub high_low: String,
-    pub precip: Option<String>,
-    pub forecast: Vec<ForecastDay>,
-    pub note: Option<String>,
-}
-
-#[derive(Serialize, Debug, Clone, PartialEq)]
-pub struct ForecastDay {
-    pub label: String,
-    pub high_low: String,
-    pub word: String,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -159,7 +138,8 @@ pub fn build_right(inputs: &HealthInputs) -> RightColumn {
     let mut col = RightColumn {
         calm,
         label: text::HOMELAB_LABEL,
-        weather: inputs.weather.and_then(|w| weather_block(w, now)),
+        forecast: Vec::new(),
+        forecast_label: text::FORECAST_LABEL,
         rows: Vec::new(),
         cards,
         more_cards,
@@ -624,66 +604,13 @@ fn counts(u: &UnifiSnapshot) -> Option<String> {
     join(parts, " · ")
 }
 
-fn icon(c: Condition) -> &'static str {
-    match c {
-        Condition::Clear => "clear",
-        Condition::PartlyCloudy => "partly-cloudy",
-        Condition::Cloudy => "cloudy",
-        Condition::Fog => "fog",
-        Condition::Rain => "rain",
-        Condition::Snow => "snow",
-        Condition::Storm => "storm",
-    }
-}
-
-/// `None` when the weather was fetched, or its current conditions are for, an
-/// earlier day than `now`: a response produced before midnight can arrive after it.
-/// A cache without `current_at` goes by the fetch time alone.
-fn weather_block(stamped: &Stamped<Weather>, now: DateTime<Tz>) -> Option<WeatherBlock> {
-    let today = now.date_naive();
-    let fetched = stamped.fetched_at.with_timezone(&now.timezone());
-    let w = &stamped.data;
-    let current_day = w.current_at.map(|t| t.date());
-    if fetched.date_naive() != today || current_day.is_some_and(|d| d != today) {
-        return None;
-    }
-    let forecast = (1..=FORECAST_DAYS)
-        .filter_map(|n| today.checked_add_days(Days::new(n)))
-        .filter_map(|date| {
-            w.day(date).map(|d| ForecastDay {
-                label: text::weekday_short2(date).to_string(),
-                high_low: text::forecast_high_low(d.max_c, d.min_c),
-                word: text::forecast_word(d.condition).to_string(),
-            })
-        })
-        .collect();
-    Some(WeatherBlock {
-        icon: icon(w.current),
-        temp: text::temp(w.current_temp_c),
-        condition: text::condition(w.current).to_string(),
-        high_low: w
-            .day(today)
-            .map(|d| text::high_low(d.max_c, d.min_c))
-            .unwrap_or_default(),
-        precip: w
-            .first_precip(today, now.hour(), PRECIP_THRESHOLD)
-            .map(|h| text::precip(h.kind, h.at.time())),
-        forecast,
-        note: is_stale(
-            stamped.fetched_at,
-            now.with_timezone(&Utc),
-            WEATHER_STALE_AFTER,
-        )
-        .then(|| text::as_of(fetched, today)),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{calm_synology, calm_unifi, sample_weather};
+    use crate::test_support::{calm_synology, calm_unifi};
     use crate::unifi::{DevicesState, InProgress};
     use chrono::TimeZone;
+    use chrono::Utc;
     use chrono_tz::Europe::Warsaw;
 
     fn now() -> DateTime<Tz> {
@@ -712,13 +639,11 @@ mod tests {
     }
 
     fn inputs<'a>(
-        weather: Option<&'a Stamped<Weather>>,
         unifi: Option<SourceInput<'a, UnifiSnapshot>>,
         synology: Option<SourceInput<'a, SynologySnapshot>>,
     ) -> HealthInputs<'a> {
         HealthInputs {
             now: now(),
-            weather,
             unifi,
             synology,
             twydo_sync: None,
@@ -781,17 +706,13 @@ mod tests {
     fn problem_with_unifi(u: &Stamped<UnifiSnapshot>) -> RightColumn {
         let mut s = calm_synology(now());
         s.data.system = area(Level::Warn, &[]);
-        build_right(&inputs(None, ok(u), ok(&s)))
+        build_right(&inputs(ok(u), ok(&s)))
     }
 
     #[test]
     fn calm_matches_mockup_state_1() {
-        let (w, u, s) = (
-            sample_weather(now()),
-            calm_unifi(now()),
-            calm_synology(now()),
-        );
-        let col = build_right(&inputs(Some(&w), ok(&u), ok(&s)));
+        let (u, s) = (calm_unifi(now()), calm_synology(now()));
+        let col = build_right(&inputs(ok(&u), ok(&s)));
         assert!(col.calm);
         assert!(col.cards.is_empty() && col.chips.is_empty());
         assert_eq!(col.counts, None);
@@ -809,34 +730,13 @@ mod tests {
         assert_eq!(col.rows[3].bar_pct, Some(73));
         assert!(col.rows[..4].iter().all(|r| !r.quiet));
         assert!(col.rows[4].quiet);
-
-        let wx = col.weather.expect("weather block");
-        assert_eq!(wx.icon, "cloudy");
-        assert_eq!(wx.temp, "4°");
-        assert_eq!(wx.condition, "Pochmurno");
-        assert_eq!(wx.high_low, "↑6° ↓1°");
-        assert_eq!(wx.precip.as_deref(), Some("deszcz od 15:00"));
-        assert_eq!(wx.note, None);
-        let fc: Vec<(&str, &str, &str)> = wx
-            .forecast
-            .iter()
-            .map(|d| (d.label.as_str(), d.high_low.as_str(), d.word.as_str()))
-            .collect();
-        assert_eq!(
-            fc,
-            [
-                ("pn", "5° / 2°", "deszcz"),
-                ("wt", "7° / 0°", "słońce"),
-                ("śr", "3° / −2°", "śnieg"),
-            ]
-        );
     }
 
     #[test]
     fn updates_row_shown_when_nonzero() {
         let mut u = calm_unifi(now());
         u.data.updates = Some(1);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(
             rows(&col),
             [
@@ -867,7 +767,7 @@ mod tests {
         s.data.containers = area(Level::Warn, &["stopped: immich_server, grafana"]);
         s.data.containers_running = Some((19, 21));
 
-        let col = build_right(&inputs(None, ok(&u), ok(&s)));
+        let col = build_right(&inputs(ok(&u), ok(&s)));
         assert!(!col.calm);
         assert!(col.rows.is_empty());
         assert_eq!(
@@ -892,7 +792,7 @@ mod tests {
         u.data.wans[0].level = Level::Error;
         u.data.wans[0].connected = false;
         u.data.wans[0].down_since = Some(at(0, 0) - chrono::Duration::minutes(20));
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(details(&col), [Some("od 28.11 23:40")]);
     }
 
@@ -901,7 +801,7 @@ mod tests {
         let mut u = calm_unifi(now());
         // Even with a bad verdict attached, an idle WAN is ignored.
         u.data.wans[1].level = Level::Error;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert!(col.calm);
         assert_eq!(col.rows[0].value, "13 ms");
     }
@@ -914,7 +814,7 @@ mod tests {
         w.latency_ms = Some(120);
         w.availability = Some(97.0);
         w.outages_24h = 2;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(headlines(&col), ["Internet 1: słabe łącze"]);
         assert_eq!(
             details(&col),
@@ -931,7 +831,7 @@ mod tests {
         w.latency_ms = None;
         w.availability = Some(97.0);
         w.availability_period_s = Some(3600);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(details(&col), [Some("97%")]);
     }
 
@@ -958,17 +858,17 @@ mod tests {
     fn backup_info_not_carded() {
         let mut s = calm_synology(now());
         s.data.backups = area(Level::Ok, &["checking: Backup to SNAIL"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert!(col.calm);
     }
 
     #[test]
     fn no_data_is_grey_and_hides_source() {
-        let (w, u) = (sample_weather(now()), calm_unifi(now()));
+        let u = calm_unifi(now());
         let mut s = calm_synology(now());
         s.fetched_at = at(13, 45);
         s.data.containers = area(Level::Error, &["x"]);
-        let col = build_right(&inputs(Some(&w), ok(&u), failing(Some(&s))));
+        let col = build_right(&inputs(ok(&u), failing(Some(&s))));
         assert!(!col.calm);
         assert_eq!(headlines(&col), ["NAS: brak danych"]);
         assert_eq!(details(&col), [Some("stan na 13:45")]);
@@ -976,14 +876,13 @@ mod tests {
         assert_eq!(chips(&col), ["✓ Internet 13 ms", "✓ Sieć"]);
         assert_eq!(col.counts.as_deref(), Some("⚠ 3"));
         assert!(col.rows.is_empty());
-        assert!(col.weather.is_some());
     }
 
     #[test]
     fn failed_latest_poll_is_no_data_immediately() {
         let mut u = calm_unifi(now());
         u.fetched_at = at(14, 28);
-        let col = build_right(&inputs(None, failing(Some(&u)), None));
+        let col = build_right(&inputs(failing(Some(&u)), None));
         assert_eq!(headlines(&col), ["UniFi: brak danych"]);
         assert_eq!(details(&col), [Some("stan na 14:28")]);
         assert_eq!(kinds(&col), [CardKind::NoData]);
@@ -995,14 +894,13 @@ mod tests {
     fn no_data_from_an_earlier_day_is_dated_and_cold_start_has_no_time() {
         let mut s = calm_synology(now());
         s.fetched_at = at(0, 0) - chrono::Duration::minutes(20);
-        let col = build_right(&inputs(None, None, failing(Some(&s))));
+        let col = build_right(&inputs(None, failing(Some(&s))));
         assert_eq!(details(&col), [Some("stan na 28.11 23:40")]);
 
-        let col = build_right(&inputs(None, None, failing(None)));
+        let col = build_right(&inputs(None, failing(None)));
         assert_eq!(details(&col), [None]);
         // Not polled yet: still no data to show.
         let col = build_right(&inputs(
-            None,
             None,
             Some(SourceInput {
                 data: None,
@@ -1016,7 +914,7 @@ mod tests {
     fn partial_unknown_shows_question_mark() {
         let mut s = calm_synology(now());
         s.data.disks = area(Level::Unknown, &[]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert!(col.calm);
         assert_eq!(rows(&col), [("NAS", "?"), ("Dysk", "73%")]);
 
@@ -1025,7 +923,7 @@ mod tests {
             offline: vec!["SW-Garage".into()],
             ..DevicesState::new(Level::Error)
         };
-        let col = build_right(&inputs(None, ok(&u), ok(&s)));
+        let col = build_right(&inputs(ok(&u), ok(&s)));
         assert_eq!(headlines(&col), ["1 urządzenie offline"]);
         assert_eq!(details(&col), [Some("SW-Garage")]);
         assert_eq!(chips(&col), ["✓ Internet 13 ms", "? NAS", "✓ Dysk 73%"]);
@@ -1037,7 +935,7 @@ mod tests {
         u.data.wifi.level = Level::Unknown;
         u.data.wifi.clients = None;
         u.data.wans.clear();
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(rows(&col)[..2], [("Internet", "?"), ("Sieć", "?")]);
         let col = problem_with_unifi(&u);
         assert_eq!(chips(&col), ["? Internet", "? Sieć", "✓ Dysk 73%"]);
@@ -1047,7 +945,7 @@ mod tests {
     fn connected_wan_without_latency_is_a_tick() {
         let mut u = calm_unifi(now());
         u.data.wans[0].latency_ms = None;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(col.rows[0].value, "✓");
         assert_eq!(chips(&problem_with_unifi(&u))[0], "✓ Internet");
     }
@@ -1056,7 +954,7 @@ mod tests {
     fn unknown_alarm_count_is_question_mark() {
         let mut u = calm_unifi(now());
         u.data.alarms = None;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(
             col.rows
                 .last()
@@ -1064,7 +962,7 @@ mod tests {
             Some(("Alarmy", "?"))
         );
         u.data.alarms = Some(0);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert!(col.rows.iter().all(|r| r.label != "Alarmy"));
     }
 
@@ -1074,13 +972,13 @@ mod tests {
         s.data.containers = area(Level::Warn, &["stopped: immich_server, grafana"]);
         // The list, read later, says all run.
         assert_eq!(s.data.containers_running, Some((21, 21)));
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(headlines(&col), ["Kontenery: problem"]);
         assert_eq!(details(&col), [Some("stopped: immich_server, grafana")]);
         assert_eq!(nas_value(&s.data), "21/21");
 
         s.data.containers = area(Level::Error, &[]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(headlines(&col), ["Kontenery: problem"]);
         assert_eq!(details(&col), [None]);
     }
@@ -1107,7 +1005,7 @@ mod tests {
             ["restarting: redis", "stopped: loki, n8n"]
         );
 
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(headlines(&col), ["Kontenery: problem"]);
         assert_eq!(
             details(&col),
@@ -1121,10 +1019,10 @@ mod tests {
         let mut s = calm_synology(now());
         s.data.containers = None;
         s.data.containers_running = None;
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(rows(&col), [("NAS", "✓"), ("Dysk", "73%")]);
         s.data.containers = area(Level::Ok, &[]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(rows(&col), [("NAS", "?"), ("Dysk", "73%")]);
     }
 
@@ -1135,7 +1033,7 @@ mod tests {
         s.data.volumes = area(Level::Error, &["volume1 crashed", "volume2 degraded"]);
         s.data.disks = area(Level::Warn, &[]);
         s.data.backups = area(Level::Error, &["error: Backup to SNAIL"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(
             headlines(&col),
             [
@@ -1163,7 +1061,7 @@ mod tests {
             .map(String::from)
             .to_vec();
         u.data.wired.level = Level::Warn;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(
             headlines(&col),
             ["Wi-Fi: problemy", "Sieć przewodowa: problemy"]
@@ -1177,7 +1075,7 @@ mod tests {
         let mut s = calm_synology(now());
         let long = "a".repeat(30);
         s.data.system = area(Level::Warn, &[&long, &long]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         let d = col.cards[0].detail.as_deref().unwrap();
         assert_eq!(d.chars().count(), 40);
         assert!(d.ends_with('…'));
@@ -1190,7 +1088,7 @@ mod tests {
         s.data.system = area(Level::Warn, &[]);
         s.data.disks = area(Level::Error, &[]);
         s.data.backups = area(Level::Warn, &[]);
-        let mut i = inputs(None, failing(Some(&u)), ok(&s));
+        let mut i = inputs(failing(Some(&u)), ok(&s));
         i.twydo_sync = Some("Sync stalled");
         let col = build_right(&i);
         assert_eq!(
@@ -1206,85 +1104,20 @@ mod tests {
         // A grey card comes after the warnings, even from an earlier source.
         s.data.disks = area(Level::Ok, &[]);
         s.data.backups = area(Level::Ok, &[]);
-        let col = build_right(&inputs(None, failing(Some(&u)), ok(&s)));
+        let col = build_right(&inputs(failing(Some(&u)), ok(&s)));
         assert_eq!(headlines(&col), ["NAS: ostrzeżenie", "UniFi: brak danych"]);
         assert_eq!(col.more_cards, None);
     }
 
     #[test]
     fn twydo_sync_card() {
-        let mut i = inputs(None, None, None);
+        let mut i = inputs(None, None);
         i.twydo_sync = Some("Sync stalled");
         let col = build_right(&i);
         assert!(!col.calm);
         assert_eq!(headlines(&col), ["Twydo: synchronizacja"]);
         assert_eq!(details(&col), [Some("Sync stalled")]);
         assert_eq!(kinds(&col), [CardKind::Warn]);
-    }
-
-    #[test]
-    fn weather_from_yesterday_is_not_drawn() {
-        let mut w = sample_weather(now());
-        w.fetched_at = at(0, 0) - chrono::Duration::minutes(20);
-        let col = build_right(&inputs(Some(&w), None, None));
-        assert!(col.weather.is_none());
-        assert!(build_right(&inputs(None, None, None)).weather.is_none());
-    }
-
-    /// Produced at 23:45, received at 00:02: yesterday's conditions are not
-    /// shown next to today's high/low.
-    #[test]
-    fn weather_produced_before_midnight_and_received_after_is_not_drawn() {
-        let mut w = sample_weather(now());
-        let today = now().date_naive();
-        w.fetched_at = at(0, 2);
-        w.data.current_at = Some(today.pred_opt().unwrap().and_hms_opt(23, 45, 0).unwrap());
-        assert!(build_right(&inputs(Some(&w), None, None)).weather.is_none());
-
-        w.data.current_at = Some(today.and_hms_opt(0, 0, 0).unwrap());
-        assert!(build_right(&inputs(Some(&w), None, None)).weather.is_some());
-    }
-
-    #[test]
-    fn forecast_covers_three_days_after_today() {
-        let mut w = sample_weather(now());
-        w.data.later.pop();
-        let col = build_right(&inputs(Some(&w), None, None));
-        let labels: Vec<String> = col
-            .weather
-            .unwrap()
-            .forecast
-            .into_iter()
-            .map(|d| d.label)
-            .collect();
-        assert_eq!(labels, ["pn", "wt"]);
-
-        // A fourth day after today is never shown.
-        let mut w = sample_weather(now());
-        let mut extra = w.data.later[1].clone();
-        extra.date = extra.date.succ_opt().unwrap();
-        w.data.later.push(extra);
-        let col = build_right(&inputs(Some(&w), None, None));
-        assert_eq!(col.weather.unwrap().forecast.len(), 3);
-    }
-
-    #[test]
-    fn stale_weather_note() {
-        let mut w = sample_weather(now());
-        w.fetched_at = at(13, 29);
-        let col = build_right(&inputs(Some(&w), None, None));
-        assert_eq!(col.weather.unwrap().note.as_deref(), Some("stan na 13:29"));
-        w.fetched_at = at(13, 31);
-        let col = build_right(&inputs(Some(&w), None, None));
-        assert_eq!(col.weather.unwrap().note, None);
-    }
-
-    #[test]
-    fn precip_after_the_last_likely_hour_is_absent() {
-        let w = sample_weather(now());
-        let mut i = inputs(Some(&w), None, None);
-        i.now = Warsaw.with_ymd_and_hms(2026, 11, 29, 17, 0, 0).unwrap();
-        assert_eq!(build_right(&i).weather.unwrap().precip, None);
     }
 
     #[test]
@@ -1296,7 +1129,7 @@ mod tests {
             in_progress: vec![in_progress("AP-Salon", "upgrading")],
             ..DevicesState::new(Level::Error)
         };
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(headlines(&col), ["1 urządzenie offline"]);
         assert_eq!(details(&col), [Some("SW-Garage")]);
         assert_eq!(kinds(&col), [CardKind::Error]);
@@ -1310,7 +1143,7 @@ mod tests {
             in_progress: vec![in_progress("AP-Salon", "upgrading")],
             ..DevicesState::new(Level::Warn)
         };
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(headlines(&col), ["2 do adopcji"]);
         assert_eq!(details(&col), [Some("AP-Nowy, SW-Biuro")]);
         assert_eq!(kinds(&col), [CardKind::Warn]);
@@ -1337,7 +1170,7 @@ mod tests {
         };
         u.data.wifi.level = Level::Info;
         u.data.wifi.poor_clients = vec!["Kindle".into(), "TV".into()];
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert!(col.calm);
         assert_eq!(
             marked(&col)[1],
@@ -1361,7 +1194,7 @@ mod tests {
     fn network_info_without_a_known_cause_is_a_bare_mark() {
         let mut u = calm_unifi(now());
         u.data.wired.level = Level::Info;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[1], ("⚠", "Sieć", "21 klientów", None));
         assert_eq!(chips(&problem_with_unifi(&u))[1], "⚠ Sieć");
     }
@@ -1372,7 +1205,7 @@ mod tests {
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].outages_24h = 2;
         u.data.wans[0].availability = Some(99.2);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert!(col.calm, "{:?}", col.cards);
         assert_eq!(
             marked(&col)[0],
@@ -1389,10 +1222,10 @@ mod tests {
         let mut u = calm_unifi(now());
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].availability = Some(99.85);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0].3, Some("99,8%"));
         u.data.wans[0].availability = Some(99.89);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0].3, Some("99,8%"));
         assert_eq!(text::availability_note(99.96), "99,9%");
         assert_eq!(text::availability_note(97.0), "97,0%");
@@ -1403,7 +1236,7 @@ mod tests {
         let mut u = calm_unifi(now());
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].latency_ms = Some(62);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0], ("⚠", "Internet", "62 ms", None));
     }
 
@@ -1417,7 +1250,7 @@ mod tests {
         w2.connected = true;
         w2.level = Level::Info;
         w2.latency_ms = Some(62);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(
             marked(&col)[0],
             ("⚠", "Internet", "13 ms", Some("Internet 2: 62 ms"))
@@ -1429,7 +1262,7 @@ mod tests {
 
         // Outages explain it better than the latency.
         u.data.wans[1].outages_24h = 1;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0].3, Some("Internet 2: 1 przerwa"));
     }
 
@@ -1441,7 +1274,7 @@ mod tests {
         w2.connected = true;
         w2.level = Level::Info;
         w2.outages_24h = 1;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(
             marked(&col)[0],
             ("⚠", "Internet", "13 ms", Some("Internet 2: 1 przerwa"))
@@ -1450,7 +1283,7 @@ mod tests {
         // Both WANs with notes: the value's own WAN goes first, unnamed.
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].outages_24h = 3;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0].3, Some("3 przerwy · Internet 2: 1 przerwa"));
     }
 
@@ -1460,7 +1293,7 @@ mod tests {
         u.data.wans.swap(0, 1);
         u.data.wans[1].level = Level::Info;
         u.data.wans[1].outages_24h = 5;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0].3, Some("5 przerw"));
     }
 
@@ -1470,7 +1303,7 @@ mod tests {
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].latency_ms = None;
         u.data.wans[0].availability = None;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0], ("⚠", "Internet", "✓", None));
     }
 
@@ -1480,7 +1313,7 @@ mod tests {
         u.data.wans[0].level = Level::Info;
         u.data.wans[0].latency_ms = None;
         u.data.wans[0].outages_24h = 2;
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0], ("⚠", "Internet", "", Some("2 przerwy")));
         assert_eq!(chips(&problem_with_unifi(&u))[0], "⚠ Internet · 2 przerwy");
     }
@@ -1494,7 +1327,7 @@ mod tests {
         third.name = "Internet 3".into();
         third.level = Level::Unknown;
         u.data.wans.push(third);
-        let col = build_right(&inputs(None, ok(&u), None));
+        let col = build_right(&inputs(ok(&u), None));
         assert_eq!(marked(&col)[0], ("✓", "Internet", "?", None));
         assert_eq!(chips(&problem_with_unifi(&u))[0], "? Internet");
     }
@@ -1503,7 +1336,7 @@ mod tests {
     fn a_repair_marks_the_disk_row() {
         let mut s = calm_synology(now());
         s.data.volumes = area(Level::Info, &["volume_1 repairing"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert!(col.calm);
         assert_eq!(
             marked(&col),
@@ -1515,7 +1348,7 @@ mod tests {
         assert_eq!(col.rows[1].bar_pct, Some(73));
 
         s.data.containers = area(Level::Warn, &["stopped: grafana"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(chips(&col), ["⚠ Dysk 73% · odbudowa"]);
     }
 
@@ -1526,12 +1359,12 @@ mod tests {
         let mut s = calm_synology(now());
         s.data.volumes = area(Level::Info, &["volume_1 repairing"]);
         s.data.volume_used_pct = None;
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(marked(&col)[1], ("⚠", "Dysk", "?", Some("odbudowa")));
         assert_eq!(col.rows[1].bar_pct, None);
 
         s.data.containers = area(Level::Warn, &["stopped: grafana"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(chips(&col), ["⚠ Dysk · odbudowa"]);
     }
 
@@ -1540,15 +1373,15 @@ mod tests {
         let mut s = calm_synology(now());
         s.data.volume_used_pct = None;
         s.data.containers = area(Level::Warn, &["stopped: grafana"]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(chips(&col), ["? Dysk"]);
         s.data.containers = area(Level::Ok, &[]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(marked(&col)[1], ("✓", "Dysk", "?", None));
 
         s.data.volume_used_pct = Some(73.0);
         s.data.volumes = area(Level::Unknown, &[]);
-        let col = build_right(&inputs(None, None, ok(&s)));
+        let col = build_right(&inputs(None, ok(&s)));
         assert_eq!(marked(&col)[1], ("✓", "Dysk", "?", None));
     }
 
@@ -1595,7 +1428,7 @@ mod tests {
 
     #[test]
     fn unconfigured_sources_have_no_rows() {
-        let col = build_right(&inputs(None, None, None));
+        let col = build_right(&inputs(None, None));
         assert!(col.calm);
         assert!(col.rows.is_empty());
     }

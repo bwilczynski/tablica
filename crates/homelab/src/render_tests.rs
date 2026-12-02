@@ -101,24 +101,11 @@ mod each_sample_state_renders_800x480_2bit {
 fn html(view: &View) -> String {
     let mut env = minijinja::Environment::new();
     HomelabDashboard::placeholder(Warsaw).load_templates(&mut env);
+    tablica_core::render::register_shared(&mut env);
     env.get_template(view.template)
         .unwrap()
         .render(&view.context)
         .unwrap()
-}
-
-/// The compact weather line holds icon, temperature, high/low and rain only:
-/// with the condition word the rain time was cut off.
-#[test]
-fn compact_weather_line_leaves_out_the_condition() {
-    let html = html(&state_view(SampleState::Problems));
-    let start = html
-        .find(r#"<div class="wxs">"#)
-        .expect("compact weather line");
-    let end = start + html[start..].find(r#"<div class="prob"#).unwrap();
-    let line = &html[start..end];
-    assert!(line.contains("↑6° ↓1° · deszcz od 15:00"), "{line}");
-    assert!(!line.contains("Pochmurno"), "{line}");
 }
 
 fn calm_weather_pixels(
@@ -144,84 +131,6 @@ fn calm_weather_pixels(
 }
 
 #[test]
-fn calm_weather_details_stay_in_place_as_temperature_changes() {
-    let mut weather = sample_weather(sample_now(SampleState::Calm));
-    weather.data.current = tablica_weather::Condition::Clear;
-    weather.data.today.max_c = -2.0;
-    weather.data.today.min_c = -25.0;
-    let renderer = renderer(TemplateSource::Embedded);
-    let reference = calm_weather_pixels(&renderer, weather.clone());
-    assert!(
-        reference
-            .as_chunks::<800>()
-            .0
-            .iter()
-            .skip(18)
-            .take(92)
-            .any(|row| { row[648..778].iter().any(|&pixel| pixel < 255) })
-    );
-    for temperature in [-4.0, -28.0, 35.0] {
-        weather.data.current_temp_c = temperature;
-        let actual = calm_weather_pixels(&renderer, weather.clone());
-        let details_match = reference
-            .as_chunks::<800>()
-            .0
-            .iter()
-            .zip(actual.as_chunks::<800>().0.iter())
-            .skip(18)
-            .take(92)
-            .all(|(reference, actual)| reference[648..778] == actual[648..778]);
-        assert!(details_match, "weather details shifted at {temperature}°");
-    }
-}
-
-#[test]
-fn calm_weather_draws_the_degree_symbol_at_the_end_of_a_wide_temperature() {
-    let mut weather = sample_weather(sample_now(SampleState::Calm));
-    weather.data.current_temp_c = -88.0;
-    let renderer = renderer(TemplateSource::Embedded);
-    let pixels = calm_weather_pixels(&renderer, weather);
-    let rightmost_ink = |rows: std::ops::Range<usize>| {
-        pixels
-            .as_chunks::<800>()
-            .0
-            .iter()
-            .skip(rows.start)
-            .take(rows.len())
-            .filter_map(|row| row[528..648].iter().rposition(|&pixel| pixel < 255))
-            .max()
-            .expect("temperature has ink in both halves")
-    };
-    // The raised degree sign extends beyond the digits. An ellipsis sits on the baseline.
-    assert!(rightmost_ink(18..64) > rightmost_ink(64..110) + 8);
-}
-
-#[test]
-fn calm_weather_with_long_details_keeps_the_forecast_in_place() {
-    let now = sample_now(SampleState::Calm);
-    let mut weather = sample_weather(now);
-    let renderer = renderer(TemplateSource::Embedded);
-    let reference = calm_weather_pixels(&renderer, weather.clone());
-    weather.data.current = tablica_weather::Condition::PartlyCloudy;
-    weather.data.current_temp_c = -28.0;
-    weather.data.today.max_c = -12.0;
-    weather.data.today.min_c = -28.0;
-    weather.fetched_at -= chrono::Duration::minutes(90);
-    let actual = calm_weather_pixels(&renderer, weather);
-    let forecast_edge = |pixels: &[u8]| {
-        pixels
-            .as_chunks::<800>()
-            .0
-            .iter()
-            .skip(110)
-            .position(|row| row[490] != 255)
-            .map(|row| row + 110)
-    };
-    assert_eq!(forecast_edge(&reference), Some(120));
-    assert_eq!(forecast_edge(&actual), Some(120));
-}
-
-#[test]
 fn signed_forecast_temperatures_fit_on_one_line_inside_each_card() {
     let mut weather = sample_weather(sample_now(SampleState::Calm));
     let renderer = renderer(TemplateSource::Embedded);
@@ -236,7 +145,8 @@ fn signed_forecast_temperatures_fit_on_one_line_inside_each_card() {
 
     // Only the middle line inside each card should change. Borders, labels,
     // and everything below the cards should stay in place.
-    let card_interiors = [474..567, 579..672, 684..776];
+    // Three tiles across the 470..782 content, 8px apart.
+    let card_interiors = [472..567, 579..674, 685..780];
     let mut changed_cards = [false; 3];
     for (index, (&reference, &actual)) in reference.iter().zip(&actual).enumerate() {
         if reference == actual {
@@ -244,7 +154,7 @@ fn signed_forecast_temperatures_fit_on_one_line_inside_each_card() {
         }
         let (x, y) = (index % 800, index / 800);
         assert!(
-            (145..165).contains(&y),
+            (160..190).contains(&y),
             "forecast changed outside its temperature line at ({x}, {y})"
         );
         let card = card_interiors
@@ -258,8 +168,9 @@ fn signed_forecast_temperatures_fit_on_one_line_inside_each_card() {
 #[test]
 fn labels_and_counts_come_from_the_view() {
     let calm = html(&state_view(SampleState::Calm));
-    assert!(calm.contains(r#"<div class="lbl">Homelab</div>"#));
-    assert!(calm.contains(r#"<div>Zaległe</div><div class="cnt">1</div>"#));
+    assert!(calm.contains(r#"<div class="lbl">Prognoza</div>"#));
+    assert!(calm.contains(r#"<div class="lbl sp">Homelab</div>"#));
+    assert!(calm.contains(r#"<div>Zaległe</div><div class="n">1</div>"#));
 }
 
 #[test]
@@ -445,9 +356,9 @@ fn info_rows_view() -> View {
 }
 
 /// The right column's content edges in the split view: `.R` starts after the
-/// 450 px task column and has 22 px padding.
-const R_LEFT: u32 = 472;
-const R_RIGHT: u32 = 778;
+/// 450 px task column, has a 2 px rule and 18 px padding.
+const R_LEFT: u32 = 470;
+const R_RIGHT: u32 = 782;
 
 /// Vertical runs of one grey at least `min` px tall in column `x`, top to
 /// bottom, white left out.
@@ -473,22 +384,43 @@ fn crowded_split_view_draws_each_card_in_its_grey() {
     let html = html(&view);
     for kind in ["error", "warn", "nodata"] {
         assert!(
-            html.contains(&format!(r#"<div class="prob {kind}">"#)),
+            html.contains(&format!(r#"<div class="prob {kind}"#)),
             "{kind}: {html}"
         );
     }
     assert!(html.contains("⚠ Internet 13 ms"), "{html}");
     assert!(html.contains("Internet 2: 99,1%"), "{html}");
-    assert!(!html.contains("grey"), "{html}");
+    let markup = &html[html.find("</style>").unwrap()..];
+    assert!(!markup.contains("grey"), "{markup}");
 
     let px = pixels(&view);
     // Quantised: the 2-bit panel draws only its four greys.
     assert!(px.iter().all(|p| [0, 85, 170, 255].contains(p)));
-    // Inside each card's left padding, below its rounded corner.
-    let cards = runs(&px, R_LEFT + 4, 30);
-    let greys: Vec<u8> = cards.iter().map(|(v, _)| *v).collect();
-    assert_eq!(greys, [0, 170, 85], "{cards:?}");
-    // Text: white on the error and no-data cards, black on the warn card.
+    // Inside each card's left padding, below its rounded corner: the error
+    // card solid black, the no-data card solid dark grey, and between them
+    // the warn card's dot pattern, light grey on every other row.
+    let x = R_LEFT + 4;
+    let solid = runs(&px, x, 30);
+    let greys: Vec<u8> = solid.iter().map(|(v, _)| *v).collect();
+    assert_eq!(greys, [0, 85], "{solid:?}");
+    let between = solid[0].1.end..solid[1].1.start;
+    let dots: Vec<u32> = between
+        .clone()
+        .filter(|&y| px[(y * 800 + x) as usize] == 170)
+        .collect();
+    // The longest chain two rows apart; antialiased card edges add strays.
+    let mut chains: Vec<Vec<u32>> = Vec::new();
+    for &y in &dots {
+        match chains.last_mut() {
+            Some(c) if y - c[c.len() - 1] == 2 => c.push(y),
+            _ => chains.push(vec![y]),
+        }
+    }
+    let chain = chains.iter().max_by_key(|c| c.len()).unwrap();
+    let warn = chain[0]..chain[chain.len() - 1] + 1;
+    assert!(warn.len() >= 30, "warn card {warn:?} in {dots:?}");
+    let cards = [solid[0].clone(), (170, warn), solid[1].clone()];
+    // Text: white on the error and no-data cards, black on the dotted warn card.
     // Clear of the rounded corners on the right.
     let text = |ys: &std::ops::Range<u32>, grey: u8| {
         ys.clone()
@@ -496,7 +428,10 @@ fn crowded_split_view_draws_each_card_in_its_grey() {
     };
     assert!(text(&cards[0].1, 255), "error card text");
     assert!(text(&cards[1].1, 0), "warn card text");
-    assert!(!text(&cards[1].1, 255), "warn card has no white");
+    assert!(
+        text(&cards[1].1, 255) && text(&cards[1].1, 170),
+        "warn card is the dot pattern"
+    );
     assert!(text(&cards[2].1, 255), "no-data card text");
     // The icon, in the card's text colour.
     let icon = |ys: &std::ops::Range<u32>, grey: u8| {
@@ -534,13 +469,17 @@ fn info_rows_cut_their_notes_inside_the_column() {
     assert!(html.contains("⚠ Dysk"), "{html}");
     assert!(html.contains("odbudowa"), "{html}");
     let px = pixels(&view);
-    // The whole right column, top to bottom, stays inside its padding.
-    assert!(!ink(&px, R_RIGHT + 1..800, 0..480));
-    // The Dysk bar is still drawn: its 90 px border, black, in the column.
-    let bar = (0..480).any(|y| {
-        px[(y * 800 + R_LEFT) as usize..(y * 800 + R_RIGHT) as usize]
-            .windows(86)
-            .any(|w| w.iter().all(|&p| p == 0))
+    // The right column under the shared header (whose rule spans the screen)
+    // stays inside its padding.
+    let body = tablica_core::header::HEADER_PX..480;
+    assert!(!ink(&px, R_RIGHT + 1..800, body.clone()));
+    // The Dysk bar is still drawn: the straight top of its rounded 90 px
+    // border, a black run of 70..=90 px with white on both sides (the section
+    // labels' rules span the whole column, so they are longer).
+    let bar = body.into_iter().any(|y| {
+        let row = &px[(y * 800 + R_LEFT) as usize..(y * 800 + R_RIGHT) as usize];
+        let mut runs = row.split(|&p| p != 0).map(<[u8]>::len);
+        runs.any(|n| (70..=90).contains(&n))
     });
     assert!(bar, "no disk bar");
 }
@@ -632,8 +571,8 @@ use tablica_core::cache::Stamped;
 
 /// The column's left content edge: the `.L` padding.
 const COL_X: u32 = 22;
-/// The top of the first section: padding 18, date 34, its margin 6.
-const COL_Y: u32 = 58;
+/// The top of the first section: the shared header, then 12px `.L` padding.
+const COL_Y: u32 = tablica_core::header::HEADER_PX + 12;
 
 /// The task column over `twydo` at the calm sample time: split beside the
 /// calm right column, or across the full width with no right column.
@@ -707,10 +646,10 @@ fn pixels(view: &View) -> Vec<u8> {
     out
 }
 
-/// Whether any pixel in the box is not white.
+/// Whether any pixel in the box is not white. The box is cut at the
+/// screen's bottom edge.
 fn ink(px: &[u8], xs: std::ops::Range<u32>, ys: std::ops::Range<u32>) -> bool {
-    ys.into_iter()
-        .any(|y| xs.clone().any(|x| px[(y * 800 + x) as usize] < 255))
+    (ys.start..ys.end.min(480)).any(|y| xs.clone().any(|x| px[(y * 800 + x) as usize] < 255))
 }
 
 /// A row's place on screen.
@@ -721,6 +660,8 @@ struct RowBox {
     right: Option<String>,
     roomy: bool,
     two_lines: bool,
+    /// The label is an overdue row's black tag.
+    pill: bool,
     y: u32,
 }
 
@@ -746,7 +687,7 @@ impl RowBox {
     fn title_xs(&self, full: bool) -> std::ops::Range<u32> {
         let check = if self.roomy { ROOMY_BOX } else { BOX };
         let left = COL_X + (check + GAP) as u32;
-        let w = title_width(full, self.roomy, self.right.as_deref());
+        let w = title_width(full, self.roomy, self.right.as_deref(), self.pill);
         left..(left as f32 + w).floor() as u32
     }
 
@@ -775,6 +716,7 @@ fn row_boxes(col: &TaskColumn) -> Vec<RowBox> {
                 right: r.right.clone(),
                 roomy: s.roomy,
                 two_lines: r.two_lines,
+                pill: s.title == crate::text::OVERDUE_HEADER,
                 y: *y,
             };
             *y += b.h();
@@ -823,7 +765,7 @@ fn near_threshold(font: f32, width: f32) -> (String, String) {
         text_width(&under, font, 400.0),
         text_width(&over, font, 400.0),
     );
-    assert!(u > width * 0.93, "under: {u} of {width}");
+    assert!(u > width * 0.92, "under: {u} of {width}");
     assert!(o < width * 1.1, "over: {o} of {width}");
     (under, over)
 }
@@ -831,8 +773,8 @@ fn near_threshold(font: f32, width: f32) -> (String, String) {
 #[test]
 fn near_threshold_titles_render_as_measured() {
     for full in [false, true] {
-        let roomy = near_threshold(ROOMY_FONT, title_width(full, true, Some("18:00")));
-        let compact = near_threshold(TITLE_FONT, title_width(full, false, Some("18:00")));
+        let roomy = near_threshold(ROOMY_FONT, title_width(full, true, Some("18:00"), false));
+        let compact = near_threshold(TITLE_FONT, title_width(full, false, Some("18:00"), false));
         for (pick, two) in [(0, false), (1, true)] {
             let get = |p: &(String, String)| if pick == 0 { p.0.clone() } else { p.1.clone() };
             let mut s = bare_twydo();
@@ -957,7 +899,7 @@ fn empty_today_text_comes_from_the_view_model() {
 
 #[test]
 fn empty_today_without_room_renders_the_text_row() {
-    // Zaległe 72 + Dziś's header 32 + the mug 120 = 224 > 212, the top half
+    // Zaległe 72 + Dziś's header 32 + the mug 120 = 224 > 195, the top half
     // left by two full days below.
     let mut s = sample_twydo(sample_now(SampleState::Calm));
     s.data.days[0].clear();
@@ -971,7 +913,7 @@ fn empty_today_without_room_renders_the_text_row() {
     ));
     let (view, col) = tasks_view(&s, false);
     assert_eq!(col.empty_today.map(|e| e.mug), Some(false), "{col:?}");
-    assert_eq!(col.top_px, 212, "{col:?}");
+    assert_eq!(col.top_px, 195, "{col:?}");
     let html = html(&view);
     assert!(html.contains(crate::text::EMPTY_TODAY), "{html}");
     assert!(!html.contains(r#"class="mug""#), "{html}");
@@ -1116,4 +1058,28 @@ fn long_titles_view() -> View {
         false,
     )];
     tasks_view(&s, false).0
+}
+
+#[test]
+fn more_cards_line_stays_above_the_footer() {
+    let view = worst_case_view();
+    let html = html(&view);
+    assert!(html.contains(r#"<div class="morec">"#), "{html}");
+    assert!(html.contains(r#"<div class="chips">"#), "{html}");
+    let px = pixels(&view);
+    // Below the last card: the "+N" line, a blank gap, then the chips.
+    let cards_end = runs(&px, R_LEFT + 4, 30).last().unwrap().1.end;
+    let inked: Vec<bool> = (cards_end..480)
+        .map(|y| ink(&px, R_LEFT..R_RIGHT, y..y + 1))
+        .collect();
+    let mut bands = 0;
+    for (i, &on) in inked.iter().enumerate() {
+        if on && (i == 0 || !inked[i - 1]) {
+            bands += 1;
+        }
+    }
+    assert!(
+        bands >= 2,
+        "the +N line and the chips are not apart: {bands}"
+    );
 }
