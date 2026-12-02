@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15](https://github.com/bwilczynski/tablica/compare/v0.1.14...v0.1.15) (2026-12-02)
+
+
+### Added
+
+* **core:** shared header, styles and weather icons for dashboards ([ad86a05](https://github.com/bwilczynski/tablica/commit/ad86a05e41bf1bc93aacfaf49dc590e86baf34ef))
+* **family:** shared header and redesigned columns ([bfb934c](https://github.com/bwilczynski/tablica/commit/bfb934cd5e54ec432dbc96a43cbd63465b497d2d))
+* **homelab:** shared header, forecast tiles and dithered warning cards ([4ab9a46](https://github.com/bwilczynski/tablica/commit/4ab9a46cf220c54203396bd4fd5a6d68adb96879))
+
 ## [0.1.14](https://github.com/bwilczynski/tablica/compare/v0.1.13...v0.1.14) (2026-12-02)
 
 
