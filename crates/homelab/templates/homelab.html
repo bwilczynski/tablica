@@ -58,23 +58,29 @@
   .fd { flex: 1; min-width: 0; border: 2px solid #aaa; border-radius: 6px; padding: 3px 0; font-size: 15px; display: flex; flex-direction: column; align-items: center; }
   .fd .fb { font-size: 15px; line-height: 22px; font-weight: 700; white-space: nowrap; }
   .lbl { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #555; margin: 16px 0 4px; }
+  /* The note is fitted last: label, bar and value keep their width, and .v
+     cuts what is left of its note. */
   .row { display: flex; align-items: center; gap: 10px; font-size: 19px; height: 31px; white-space: nowrap; }
-  .row .v { margin-left: auto; font-weight: 700; }
+  .row .lb { flex-shrink: 0; }
+  .row .v { margin-left: auto; font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .row .v.ab { margin-left: 8px; }
+  .row .v .n, .chips .n { font-weight: 400; }
   .row.q { color: #555; }
-  .bar { width: 90px; height: 12px; border: 2px solid #000; margin-left: auto; display: flex; }
+  .bar { width: 90px; height: 12px; border: 2px solid #000; margin-left: auto; display: flex; flex-shrink: 0; }
   .bar .fill { height: 8px; background: #000; }
   .wxs { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; border-bottom: 2px solid #000; padding-bottom: 10px; white-space: nowrap; flex-shrink: 0; }
   .ico-s { width: 30px; height: 30px; flex-shrink: 0; display: flex; }
   .ico-s svg { width: 30px; height: 30px; }
   .wxs .sm { font-weight: 400; color: #555; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .prob { background: #000; color: #fff; border-radius: 6px; padding: 10px 12px; margin-top: 10px; display: flex; gap: 10px; flex-shrink: 0; }
-  .prob.grey { background: #555; }
+  .prob.warn { background: #aaa; color: #000; }
+  .prob.nodata { background: #555; }
   .prob .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .prob .ph { font-size: 22px; font-weight: 800; }
-  .prob .pd { margin-top: 3px; font-size: 16px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prob .pd { margin-top: 3px; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .morec { margin-top: 8px; font-size: 19px; font-weight: 800; }
   .chips { margin-top: auto; padding-top: 10px; border-top: 2px solid #aaa; display: flex; flex-wrap: wrap; column-gap: 14px; font-size: 17px; font-weight: 600; flex-shrink: 0; }
+  .chips .c { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chips .q { color: #555; font-weight: 400; }
 </style>
 {%- macro section(s, overdue) %}
@@ -136,7 +142,7 @@
     {%- if right.rows %}
     <div class="lbl">{{ right.label }}</div>
     {%- for r in right.rows %}
-    <div class="row{% if r.quiet %} q{% endif %}"><div>{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v{% if r.bar_pct is not none %} ab{% endif %}">{{ r.value }}</div></div>
+    <div class="row{% if r.quiet %} q{% endif %}"><div class="lb">{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v{% if r.bar_pct is not none %} ab{% endif %}">{{ r.value }}{% if r.note %}<span class="n">{% if r.value %} · {% endif %}{{ r.note }}</span>{% endif %}</div></div>
     {%- endfor %}
     {%- endif %}
     {%- else %}
@@ -148,15 +154,15 @@
     </div>
     {%- endif %}
     {%- for c in right.cards %}
-    <div class="prob{% if c.grey %} grey{% endif %}">
-      <div class="ico-s">{% if c.grey %}{% include "icons/clock.svg" %}{% else %}{% include "icons/warn.svg" %}{% endif %}</div>
+    <div class="prob {{ c.kind }}">
+      <div class="ico-s">{% if c.kind == "nodata" %}{% include "icons/clock.svg" %}{% elif c.kind == "warn" %}{% include "icons/warn.svg" %}{% else %}{% include "icons/error.svg" %}{% endif %}</div>
       <div class="pt"><div class="ph">{{ c.headline }}</div>{% if c.detail %}<div class="pd">{{ c.detail }}</div>{% endif %}</div>
     </div>
     {%- endfor %}
     {%- if right.more_cards %}<div class="morec">{{ right.more_cards }}</div>{% endif %}
     {%- if right.chips or right.counts %}
     <div class="chips">
-      {%- for c in right.chips %}<div>{{ c }}</div>{% endfor %}
+      {%- for c in right.chips %}<div class="c">{{ c.text }}{% if c.note %}<span class="n"> · {{ c.note }}</span>{% endif %}</div>{% endfor %}
       {%- if right.counts %}<div class="q">{{ right.counts }}</div>{% endif %}
     </div>
     {%- endif %}

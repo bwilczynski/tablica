@@ -3652,8 +3652,8 @@ dependencies = [
 
 [[package]]
 name = "synoctl"
-version = "0.3.0"
-source = "git+https://github.com/bwilczynski/synoctl?tag=v0.3.0#d88dca8fe7d659766a14ec3fd8bd8cda5e9f8e13"
+version = "0.4.0"
+source = "git+https://github.com/bwilczynski/synoctl?tag=v0.4.0#43fa547f429d00d1beb54f139fffa56e59568327"
 dependencies = [
  "clap",
  "clap_complete",
@@ -3917,7 +3917,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4351,8 +4351,8 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "unifictl"
-version = "0.4.4"
-source = "git+https://github.com/bwilczynski/unifictl?tag=v0.4.4#58f42279abe3ca56d335ddeac36f01c5d3e84e7f"
+version = "0.5.0"
+source = "git+https://github.com/bwilczynski/unifictl?tag=v0.5.0#ee2cf3350bc87a7111199a6b88b919e71da747d6"
 dependencies = [
  "clap",
  "clap_complete",
