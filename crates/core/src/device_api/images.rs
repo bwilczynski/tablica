@@ -16,6 +16,9 @@ struct Entry {
     png: Arc<Vec<u8>>,
 }
 
+/// Digits cannot occur in a dashboard name, so this prefix never clashes with one.
+const LOW_BATTERY_PREFIX: &str = "lowb1";
+
 /// The last few PNGs of every device, addressed by a filename that changes only
 /// when the pixels change.
 #[derive(Default)]
@@ -23,6 +26,7 @@ pub struct ImageStore {
     /// Newest last.
     devices: Mutex<HashMap<String, VecDeque<Entry>>>,
     diagnostics: Mutex<HashMap<String, VecDeque<Entry>>>,
+    low_battery: Mutex<HashMap<String, VecDeque<Entry>>>,
 }
 
 /// First `n` lowercase hex characters of the SHA-256 of `bytes`.
@@ -56,6 +60,17 @@ impl ImageStore {
         // Digits cannot occur in a dashboard name. This prefix keeps the
         // firmware's first 13 filename characters stable for the device.
         Self::store(&self.diagnostics, device, "diag1", png, now)
+    }
+
+    /// Stores the low-battery screen for `device`, under its own stable
+    /// `lowb1-` identity and bucket, so it never stands in for the dashboard.
+    pub(super) fn put_low_battery(&self, device: &str, png: Vec<u8>, now: DateTime<Utc>) -> String {
+        Self::store(&self.low_battery, device, LOW_BATTERY_PREFIX, png, now)
+    }
+
+    /// The low-battery image most recently stored or re-served for `device`.
+    pub(super) fn latest_low_battery(&self, device: &str) -> Option<String> {
+        Self::latest_in(&self.low_battery, device)
     }
 
     fn store(
@@ -106,6 +121,8 @@ impl ImageStore {
     pub(super) fn get_with_device(&self, filename: &str) -> Option<(String, Vec<u8>)> {
         let buckets = if filename.starts_with("diag1-") {
             &self.diagnostics
+        } else if filename.starts_with("lowb1-") {
+            &self.low_battery
         } else {
             &self.devices
         };
@@ -118,7 +135,14 @@ impl ImageStore {
 
     /// The filename most recently stored or re-served for `device`.
     pub fn latest(&self, device: &str) -> Option<String> {
-        let devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        Self::latest_in(&self.devices, device)
+    }
+
+    fn latest_in(
+        buckets: &Mutex<HashMap<String, VecDeque<Entry>>>,
+        device: &str,
+    ) -> Option<String> {
+        let devices = buckets.lock().unwrap_or_else(|e| e.into_inner());
         devices
             .get(device)
             .and_then(|images| images.back())
@@ -187,6 +211,20 @@ mod tests {
         assert!(store.get(&first_diag).is_none());
         assert_eq!(store.latest("kit"), Some(dashboard.clone()));
         assert_eq!(store.get(&dashboard), Some(vec![0]));
+    }
+
+    #[test]
+    fn low_battery_images_have_their_own_identity_and_bucket() {
+        let store = ImageStore::new();
+        let dashboard = store.put("kit", "family", vec![0], at(0));
+        let low = store.put_low_battery("kit", vec![0], at(1));
+        assert!(low.starts_with("lowb1-"), "{low}");
+        assert_ne!(low[..13], dashboard[..13]);
+        assert_eq!(store.put_low_battery("kit", vec![0], at(900)), low);
+        assert_eq!(store.latest("kit"), Some(dashboard));
+        assert_eq!(store.latest_low_battery("kit"), Some(low.clone()));
+        assert_eq!(store.get_with_device(&low), Some(("kit".into(), vec![0])));
+        assert_eq!(ImageStore::new().latest_low_battery("kit"), None);
     }
 
     #[test]

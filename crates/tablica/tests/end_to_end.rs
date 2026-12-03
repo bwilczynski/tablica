@@ -224,3 +224,44 @@ async fn diagnostics_button_returns_to_dashboard_on_double_click_or_timer() {
         }
     }
 }
+
+/// `/api/display` as kitchen with a `Battery-Voltage` header, when given.
+async fn kitchen_at(state: &AppState, volts: Option<&str>) -> Value {
+    let mut req = Request::get("/api/display").header("Access-Token", "kitchen-key");
+    if let Some(v) = volts {
+        req = req.header("Battery-Voltage", v);
+    }
+    let resp = router(state.clone())
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap()
+}
+
+#[tokio::test]
+async fn low_battery_survives_restart() {
+    let root = tempfile::tempdir().unwrap();
+    write_setup(root.path());
+    let before = app_at(root.path(), 7, 0);
+    kitchen_at(&before, Some("3.45")).await;
+    let low = kitchen_at(&before, Some("3.45")).await;
+    assert_eq!(low["refresh_rate"], 43_200);
+    before.history.shutdown();
+    drop(before);
+
+    let after = app_at(root.path(), 7, 0);
+    let first = kitchen_at(&after, None).await;
+    assert_eq!(first["refresh_rate"], 43_200);
+    assert!(
+        first["filename"].as_str().unwrap().starts_with("lowb1-"),
+        "{first}"
+    );
+    assert_eq!(first["maximum_compatibility"], true);
+    let back = kitchen_at(&after, Some("3.60")).await;
+    assert!(
+        back["filename"].as_str().unwrap().starts_with("family-"),
+        "{back}"
+    );
+    assert_eq!(back["maximum_compatibility"], true);
+}
