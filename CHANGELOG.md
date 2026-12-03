@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16](https://github.com/bwilczynski/tablica/compare/v0.1.15...v0.1.16) (2026-12-03)
+
+
+### Added
+
+* **core:** low-battery screen and its preview ([ae1fd6e](https://github.com/bwilczynski/tablica/commit/ae1fd6e71d4de97a66a51d946d3516936b9bc377))
+* **core:** low-battery state with hysteresis, kept in history ([3b25b36](https://github.com/bwilczynski/tablica/commit/3b25b36547d7a7888fff181de79645aeb0b69971))
+* **core:** serve the low-battery screen with a 12-hour refresh ([1036947](https://github.com/bwilczynski/tablica/commit/10369478dc38f330108972d664c9d23c5b9bebf9))
+
 ## [0.1.15](https://github.com/bwilczynski/tablica/compare/v0.1.14...v0.1.15) (2026-12-02)
 
 
