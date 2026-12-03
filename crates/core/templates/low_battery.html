@@ -1,0 +1,16 @@
+{#- The low-battery screen: core's own, shown instead of any dashboard. No data. -#}
+<style>
+  * { box-sizing: border-box; }
+  .root { width: 800px; height: 480px; background: #fff; color: #000; font-family: "Inter"; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .icon { width: 184px; height: 92px; margin-bottom: 36px; }
+  .title { font-size: 40px; font-weight: 700; line-height: 1.2; }
+  .hint { font-size: 28px; font-weight: 400; line-height: 1.2; margin-top: 12px; }
+</style>
+<div class="root">
+  <svg class="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 92" width="184" height="92">
+    <rect x="3" y="3" width="160" height="86" rx="12" ry="12" fill="none" stroke="#000" stroke-width="6"/>
+    <rect x="166" y="30" width="15" height="32" rx="4" ry="4" fill="#000"/>
+  </svg>
+  <div class="title">Niski poziom baterii</div>
+  <div class="hint">Podłącz ładowarkę</div>
+</div>

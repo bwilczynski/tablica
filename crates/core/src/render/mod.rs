@@ -23,6 +23,8 @@ pub const MAX_PNG_BYTES: usize = 90_000;
 
 /// The diagnostics screen's template, core's own.
 pub const DIAG_TEMPLATE: &str = "diag.html";
+/// The low-battery screen's template, core's own.
+pub const LOW_BATTERY_TEMPLATE: &str = "low_battery.html";
 
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 480;
@@ -132,11 +134,17 @@ fn dir_signature(dir: &Path) -> (Option<SystemTime>, u64) {
     sig
 }
 
-/// Core's own environment, named `diag`, holding the embedded diagnostics screen.
+/// Core's own environment, named `diag`, holding the embedded diagnostics and
+/// low-battery screens.
 fn diag_env() -> Environment<'static> {
     let mut env = Environment::new();
     env.add_template(DIAG_TEMPLATE, include_str!("../../templates/diag.html"))
         .expect("the embedded diag.html compiles");
+    env.add_template(
+        LOW_BATTERY_TEMPLATE,
+        include_str!("../../templates/low_battery.html"),
+    )
+    .expect("the embedded low_battery.html compiles");
     env
 }
 
@@ -221,8 +229,9 @@ impl Renderer {
         Ok(png)
     }
 
-    /// Renders the diagnostics screen's `view` into an 800x480 grayscale PNG.
-    /// A `diag.html` in a template directory wins over the embedded one.
+    /// Renders one of core's own screens (diagnostics, low battery) into an
+    /// 800x480 grayscale PNG. A file of the same name in a template directory
+    /// wins over the embedded one.
     /// Fails when the PNG exceeds `MAX_PNG_BYTES`.
     pub fn render_diag(&self, view: &View, depth: BitDepth) -> anyhow::Result<Vec<u8>> {
         let template = view.template;
@@ -487,6 +496,20 @@ mod tests {
             std::fs::write(p, body).unwrap();
         }
         tmp
+    }
+
+    #[test]
+    fn low_battery_template_dir_falls_back_to_embedded() {
+        let tmp = dir_with_stub(&[]);
+        let dir = Renderer::new(TemplateSource::Dir(tmp.path().into()), &Active::new()).unwrap();
+        let embedded = Renderer::new(TemplateSource::Embedded, &Active::new()).unwrap();
+        let view = crate::device_api::low_battery::low_battery_view();
+        for depth in [BitDepth::One, BitDepth::Two] {
+            assert_eq!(
+                dir.render_diag(&view, depth).unwrap(),
+                embedded.render_diag(&view, depth).unwrap()
+            );
+        }
     }
 
     #[test]

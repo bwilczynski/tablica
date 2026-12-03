@@ -35,7 +35,15 @@ const PROBLEM_REQUESTS: [(&str, u16, HttpOutcome); 4] = [
     ("/api/log", 401, HttpOutcome::Refused),
 ];
 
-const RENDER_KINDS: [RenderKind; 3] = [RenderKind::Device, RenderKind::Preview, RenderKind::Diag];
+const RENDER_KINDS: [RenderKind; 4] = [
+    RenderKind::Device,
+    RenderKind::Preview,
+    RenderKind::Diag,
+    RenderKind::LowBattery,
+];
+
+/// The dashboard label of the low-battery screen's preview, which belongs to no dashboard.
+pub const LOW_BATTERY_PREVIEW_LABEL: &str = "low_battery";
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ResetLabels {
@@ -135,6 +143,8 @@ pub enum RenderKind {
     Device,
     Preview,
     Diag,
+    /// The low-battery screen, served in place of the dashboard.
+    LowBattery,
 }
 
 impl RenderKind {
@@ -143,6 +153,7 @@ impl RenderKind {
             RenderKind::Device => "device",
             RenderKind::Preview => "preview",
             RenderKind::Diag => "diag",
+            RenderKind::LowBattery => "low_battery",
         }
     }
 }
@@ -221,6 +232,10 @@ impl Recorder {
                     .get_or_create_owned(&render_labels(dashboard, kind));
             }
         }
+        let _ = inner.render_failures.get_or_create_owned(&render_labels(
+            LOW_BATTERY_PREVIEW_LABEL,
+            RenderKind::Preview,
+        ));
         Recorder(Arc::new(inner))
     }
 
@@ -440,11 +455,13 @@ mod tests {
             );
             assert!(t.contains(&line), "{line}\n{t}");
         }
-        for kind in ["device", "preview", "diag"] {
+        for kind in ["device", "preview", "diag", "low_battery"] {
             let line =
                 format!(r#"tablica_render_failures_total{{dashboard="family",kind="{kind}"}} 0"#);
             assert!(t.contains(&line), "{line}\n{t}");
         }
+        let line = r#"tablica_render_failures_total{dashboard="low_battery",kind="preview"} 0"#;
+        assert!(t.contains(line), "{line}\n{t}");
         assert!(!t.contains("outcome=\"served\""), "{t}");
         assert!(
             !t.contains("tablica_http_request_duration_seconds_count"),

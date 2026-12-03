@@ -18,7 +18,7 @@ use tracing::warn;
 
 pub use collector::ScrapeContext;
 pub use devices::{DeviceState, DeviceStore, MetricsSeed};
-pub use recorder::{HttpOutcome, Recorder, RenderKind, SourceMetrics};
+pub use recorder::{HttpOutcome, LOW_BATTERY_PREVIEW_LABEL, Recorder, RenderKind, SourceMetrics};
 
 /// The scrape response's content type.
 pub const CONTENT_TYPE: &str = "application/openmetrics-text; version=1.0.0; charset=utf-8";

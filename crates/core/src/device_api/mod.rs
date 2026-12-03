@@ -430,6 +430,21 @@ async fn preview(
     if file == "diag.png" {
         return diag_preview(&state, q).await;
     }
+    if file == "low-battery.png" {
+        let depth = match parse_depth(q.depth) {
+            Ok(d) => d,
+            Err(e) => return e.into_response(),
+        };
+        let view = low_battery::low_battery_view();
+        let label = crate::metrics::LOW_BATTERY_PREVIEW_LABEL;
+        return match render_core(&state, label, view, depth, RenderKind::Preview).await {
+            Ok(png) => png_response(png),
+            Err(e) => {
+                warn!("low-battery preview render failed: {e:#}");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        };
+    }
     let Some(dashboard) = file
         .strip_suffix(".png")
         .filter(|name| state.dashboards.contains_key(name))
@@ -542,18 +557,27 @@ async fn render_diag(
     view: crate::dashboard::View,
     depth: BitDepth,
 ) -> anyhow::Result<Vec<u8>> {
+    render_core(state, dashboard, view, depth, RenderKind::Diag).await
+}
+
+/// Renders one of core's own screens on the blocking pool, recording the render
+/// under `dashboard` and `kind`.
+async fn render_core(
+    state: &AppState,
+    dashboard: &str,
+    view: crate::dashboard::View,
+    depth: BitDepth,
+    kind: RenderKind,
+) -> anyhow::Result<Vec<u8>> {
     let renderer = state.renderer.clone();
     let started = Instant::now();
     let result = tokio::task::spawn_blocking(move || renderer.render_diag(&view, depth))
         .await
-        .context("diagnostics render task failed")
+        .context("render task failed")
         .and_then(|r| r);
-    state.recorder.render(
-        dashboard,
-        RenderKind::Diag,
-        started.elapsed(),
-        result.is_ok(),
-    );
+    state
+        .recorder
+        .render(dashboard, kind, started.elapsed(), result.is_ok());
     result
 }
 
@@ -1233,6 +1257,57 @@ mod tests {
             assert_eq!(body["status"], 500);
             assert_eq!(body["error"], "Device not found");
         }
+    }
+
+    /// Pixels at the darkest gray level of a decoded PNG.
+    fn dark_pixels(bytes: &[u8]) -> usize {
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let bits = match info.bit_depth {
+            png::BitDepth::One => 1,
+            png::BitDepth::Two => 2,
+            other => panic!("unexpected depth {other:?}"),
+        };
+        let per_row = info.width as usize;
+        buf[..info.buffer_size()]
+            .chunks(info.line_size)
+            .flat_map(|row| {
+                (0..per_row).map(move |x| {
+                    let bit = x * bits;
+                    (row[bit / 8] >> (8 - bits - bit % 8)) & ((1 << bits) - 1)
+                })
+            })
+            .filter(|&v| v == 0)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn low_battery_preview_renders_both_depths() {
+        let f = fixture();
+        for (q, expected) in [("1", png::BitDepth::One), ("2", png::BitDepth::Two)] {
+            let (status, headers, body) = send(
+                &f.state,
+                get(&format!("/preview/low-battery.png?depth={q}"), &[]),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+            assert_eq!(png_depth(&body), expected);
+            let dark = dark_pixels(&body);
+            assert!(
+                (2_000..40_000).contains(&dark),
+                "{q}-bit: {dark} dark pixels"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn low_battery_preview_rejects_bad_depth() {
+        let f = fixture();
+        let (status, _, _) = send(&f.state, get("/preview/low-battery.png?depth=3", &[])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
