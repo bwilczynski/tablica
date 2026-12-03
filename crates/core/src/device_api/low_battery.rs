@@ -12,7 +12,9 @@ use chrono::{DateTime, Utc};
 use tokio::sync::oneshot;
 use tracing::warn;
 
+use crate::dashboard::View;
 use crate::history::{History, LowBatteryRow};
+use crate::render::LOW_BATTERY_TEMPLATE;
 
 /// Below this a check-in counts toward switching on.
 pub const ON_BELOW_VOLTS: f64 = 3.50;
@@ -22,6 +24,14 @@ pub const OFF_AT_VOLTS: f64 = 3.60;
 pub const READINGS_TO_SWITCH_ON: u8 = 2;
 /// How long a device on the low-battery screen sleeps: 12 hours.
 pub const LOW_BATTERY_REFRESH_SECS: u32 = 43_200;
+
+/// The low-battery screen's view; the template takes no data.
+pub fn low_battery_view() -> View {
+    View {
+        template: LOW_BATTERY_TEMPLATE,
+        context: minijinja::Value::UNDEFINED,
+    }
+}
 
 /// Feeds one check-in's voltage into `row`.
 pub fn observe_row(row: &mut LowBatteryRow, volts: Option<f64>) {

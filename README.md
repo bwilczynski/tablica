@@ -70,6 +70,7 @@ dashboard (for the family dashboard, how fresh each source is).
 - **Browser access:** `/preview/diag.png?device=<name>` renders the screen as a PNG, with
   optional `depth=1` or `2` and an RFC 3339 `at=` to see the history as of an earlier
   moment. The dashboard's sections are always current, whatever `at` says.
+  `/preview/low-battery.png` renders the low-battery screen, with optional `depth=1` or `2`.
 
 On a TRMNL 7.5″ (OG) DIY Kit, set `diagnostics_button = true` in its
 `[[device]]` section and restart Tablica. Single-click KEY3 once to pick up the
