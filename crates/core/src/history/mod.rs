@@ -1,8 +1,9 @@
 //! Device telemetry and log history, kept in SQLite.
 //!
-//! One writer thread owns the only write connection and is fed by a bounded,
-//! lossy queue: producers never wait. Reads open their own read-only
-//! connection. History is best-effort: when the database cannot be opened it is
+//! One writer thread owns the telemetry write connection and is fed by a
+//! bounded, lossy queue: producers never wait. The only other writes are the
+//! rare low-battery state saves, each on its own short-lived connection (see
+//! [`History::save_low_battery`]). Reads open their own read-only connection. History is best-effort: when the database cannot be opened it is
 //! "unavailable" and everything recorded is dropped.
 
 mod logs;
@@ -69,6 +70,15 @@ pub struct Reading {
     pub image_bytes: Option<i64>,
 }
 
+/// One device's low-battery screen state, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LowBatteryRow {
+    /// The low-battery screen is shown.
+    pub is_on: bool,
+    /// Low check-ins in a row.
+    pub below: u8,
+}
+
 /// One entry of a `/api/log` body.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct DeviceLog {
@@ -128,9 +138,25 @@ pub struct History {
     last_drop_warn: Mutex<Option<Instant>>,
     /// Set once the writer is found gone before shutdown, so that is logged once.
     writer_gone: AtomicBool,
+    clock: Clock,
     /// Test hook: a snapshot waits on this first, standing in for a stalled read.
     #[cfg(test)]
     read_gate: Mutex<Option<Receiver<()>>>,
+    #[cfg(test)]
+    pub(crate) hooks: TestHooks,
+}
+
+/// Test hooks for the low-battery reads and saves.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestHooks {
+    /// The next low-battery save reports on the sender that it started, then
+    /// waits on the receiver.
+    pub(crate) save_gate: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
+    /// Low-battery saves still to fail.
+    pub(crate) failing_saves: AtomicUsize,
+    /// The next low-battery read fails.
+    pub(crate) fail_read: AtomicBool,
 }
 
 impl History {
@@ -148,9 +174,10 @@ impl History {
         let (done_tx, done) = mpsc::sync_channel(1);
         let queued_bytes = Arc::new(AtomicUsize::new(0));
         let taken = queued_bytes.clone();
+        let writer_clock = clock.clone();
         let spawned = std::thread::Builder::new()
             .name("history-writer".into())
-            .spawn(move || run_writer(store, queue, clock, done_tx, &taken));
+            .spawn(move || run_writer(store, queue, writer_clock, done_tx, &taken));
         match spawned {
             Ok(join) => History {
                 data_dir: Some(data_dir.to_owned()),
@@ -161,8 +188,11 @@ impl History {
                 queued_bytes,
                 last_drop_warn: Mutex::new(None),
                 writer_gone: AtomicBool::new(false),
+                clock,
                 #[cfg(test)]
                 read_gate: Mutex::new(None),
+                #[cfg(test)]
+                hooks: TestHooks::default(),
             },
             Err(e) => {
                 error!("history unavailable: cannot start the writer: {e}");
@@ -182,8 +212,11 @@ impl History {
             queued_bytes: Arc::new(AtomicUsize::new(0)),
             last_drop_warn: Mutex::new(None),
             writer_gone: AtomicBool::new(false),
+            clock: Arc::new(Utc::now),
             #[cfg(test)]
             read_gate: Mutex::new(None),
+            #[cfg(test)]
+            hooks: TestHooks::default(),
         }
     }
 
@@ -329,6 +362,75 @@ impl History {
             .as_deref()
             .ok_or_else(|| anyhow!("history unavailable"))?;
         store::metrics_seed(dir, macs, t0)
+    }
+
+    /// "Now" by the clock history was opened with.
+    pub fn now(&self) -> DateTime<Utc> {
+        (self.clock)()
+    }
+
+    /// Every device's stored low-battery row and the time of its last change.
+    /// Blocking; bounded like [`History::metrics_seed`].
+    pub fn low_battery(&self) -> anyhow::Result<Vec<(String, LowBatteryRow, DateTime<Utc>)>> {
+        #[cfg(test)]
+        if self.hooks.fail_read.swap(false, Ordering::Relaxed) {
+            anyhow::bail!("test: low-battery read failed");
+        }
+        let dir = self
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| anyhow!("history unavailable"))?;
+        store::low_battery(dir)
+    }
+
+    /// Writes `device`'s low-battery row, changed at `changed_at`, straight to
+    /// the database (not through the writer queue). Blocking: waits up to
+    /// `READ_DEADLINE` for SQLite's write lock.
+    pub fn save_low_battery(
+        &self,
+        device: &str,
+        row: LowBatteryRow,
+        changed_at: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        #[cfg(test)]
+        {
+            let gate = self
+                .hooks
+                .save_gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((entered, gate)) = gate {
+                let _ = entered.send(());
+                let _ = gate.recv();
+            }
+            let failing = &self.hooks.failing_saves;
+            if failing
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                anyhow::bail!("test: low-battery save failed");
+            }
+        }
+        let dir = self
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| anyhow!("history unavailable"))?;
+        store::save_low_battery(dir, device, row, changed_at)
+    }
+
+    /// Blocks the next low-battery save until the returned sender sends or is
+    /// dropped. The returned receiver gets a message once that save has started.
+    #[cfg(test)]
+    pub(crate) fn stall_next_save(&self) -> (SyncSender<()>, Receiver<()>) {
+        let (release, wait) = mpsc::sync_channel(0);
+        let (entered, started) = mpsc::sync_channel(1);
+        *self
+            .hooks
+            .save_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered, wait));
+        (release, started)
     }
 
     /// Items dropped because the queue (or its byte budget) was full.
@@ -561,6 +663,79 @@ mod tests {
         let h = History::open(dir, fixed(at));
         assert!(h.is_available());
         h
+    }
+
+    #[test]
+    fn low_battery_rows_upsert_and_survive_prune() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = open_at(dir.path(), now());
+        let first = now() - TimeDelta::days(200);
+        let second = now() - TimeDelta::days(150);
+        h.save_low_battery(
+            MAC,
+            LowBatteryRow {
+                is_on: false,
+                below: 1,
+            },
+            first,
+        )
+        .unwrap();
+        h.save_low_battery(
+            MAC,
+            LowBatteryRow {
+                is_on: true,
+                below: 2,
+            },
+            second,
+        )
+        .unwrap();
+        h.send(Op::Prune(now()));
+        h.flush();
+        assert_eq!(
+            h.low_battery().unwrap(),
+            [(
+                MAC.to_owned(),
+                LowBatteryRow {
+                    is_on: true,
+                    below: 2
+                },
+                second
+            )]
+        );
+    }
+
+    #[test]
+    fn low_battery_table_added_to_existing_database() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(open_at(dir.path(), now()));
+        {
+            let conn = rusqlite::Connection::open(dir.path().join("history.db")).unwrap();
+            conn.execute_batch("DROP TABLE low_battery").unwrap();
+        }
+        let h = open_at(dir.path(), now());
+        assert_eq!(h.low_battery().unwrap(), []);
+        let conn = rusqlite::Connection::open(dir.path().join("history.db")).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+    }
+
+    #[test]
+    fn low_battery_save_needs_the_database() {
+        assert!(
+            History::disabled()
+                .save_low_battery(MAC, LowBatteryRow::default(), now())
+                .is_err()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let h = open_at(dir.path(), now());
+        std::fs::remove_file(dir.path().join("history.db")).unwrap();
+        assert!(
+            h.save_low_battery(MAC, LowBatteryRow::default(), now())
+                .is_err()
+        );
+        assert!(!dir.path().join("history.db").exists(), "never created");
     }
 
     #[test]

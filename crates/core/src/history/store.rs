@@ -14,8 +14,8 @@ use crate::metrics::MetricsSeed;
 use crate::metrics::devices::MAX_SAMPLES;
 
 use super::{
-    CORRUPT_KEEP, DeviceHistory, DeviceLog, MAX_LOGS_PER_DEVICE, MAX_READINGS_PER_DEVICE,
-    READ_DEADLINE, RETENTION_DAYS, Reading,
+    CORRUPT_KEEP, DeviceHistory, DeviceLog, LowBatteryRow, MAX_LOGS_PER_DEVICE,
+    MAX_READINGS_PER_DEVICE, READ_DEADLINE, RETENTION_DAYS, Reading,
 };
 
 pub(crate) const DB_FILE: &str = "history.db";
@@ -492,6 +492,62 @@ pub(crate) fn snapshot(
         last_problem,
         last_log,
     })
+}
+
+/// Every device's low-battery row, on a fresh read-only connection, giving up
+/// after `READ_DEADLINE`.
+pub(crate) fn low_battery(
+    data_dir: &Path,
+) -> anyhow::Result<Vec<(String, LowBatteryRow, DateTime<Utc>)>> {
+    let path = data_dir.join(DB_FILE);
+    if !path.exists() {
+        bail!("{} does not exist", path.display());
+    }
+    let mut conn = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(READ_DEADLINE)?;
+    let deadline = Instant::now() + READ_DEADLINE;
+    conn.progress_handler(1_000, Some(move || Instant::now() >= deadline))?;
+    let mut stmt = conn.prepare("SELECT device, is_on, below, at FROM low_battery")?;
+    let rows = stmt
+        .query_map([], |r| {
+            let below: i64 = r.get(2)?;
+            Ok((
+                r.get::<_, String>(0)?,
+                LowBatteryRow {
+                    is_on: r.get(1)?,
+                    below: u8::try_from(below).unwrap_or(u8::MAX),
+                },
+                timestamp(r.get(3)?)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Upserts one device's low-battery row on its own short-lived connection.
+/// Opens the existing file read-write only: creating, checking and recovering
+/// the database stay with startup's `Store::open`.
+pub(crate) fn save_low_battery(
+    data_dir: &Path,
+    device: &str,
+    row: LowBatteryRow,
+    at: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let conn = Connection::open_with_flags(
+        data_dir.join(DB_FILE),
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(READ_DEADLINE)?;
+    conn.execute(
+        "INSERT INTO low_battery (device, is_on, below, at) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(device) DO UPDATE SET is_on = excluded.is_on, below = excluded.below, \
+         at = excluded.at",
+        rusqlite::params![device, row.is_on, row.below, at.timestamp()],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
