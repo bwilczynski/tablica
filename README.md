@@ -67,6 +67,10 @@ dashboard (for the family dashboard, how fresh each source is).
   corrupt it is set aside as `history.db.corrupt-*` (the newest 3 sets are kept) and a
   fresh one is started. Any other problem (or a fresh file that fails too) disables
   history: the screen says history is unavailable and the server carries on.
+- **Low-battery state:** `history.db` also keeps, per device, whether the low-battery
+  screen is on. It is read once at startup and written only when it changes, so the
+  screen survives a restart. Retention never prunes it. With history unavailable it is
+  kept in memory only.
 - **Browser access:** `/preview/diag.png?device=<name>` renders the screen as a PNG, with
   optional `depth=1` or `2` and an RFC 3339 `at=` to see the history as of an earlier
   moment. The dashboard's sections are always current, whatever `at` says.
@@ -86,6 +90,15 @@ drops them by default, so set `underscores_in_headers on;` in its `http` block.
 If it doesn't, a double-click leaves the screen white: the device clears the
 dashboard and Tablica, never seeing the press, sends a reply the device does
 not draw. A working press fetches an `/images/diag1-….png` image.
+
+### Low battery
+
+The TRMNL firmware never stops on its own as the battery drains. Tablica watches
+each device's `Battery-Voltage`: after two check-ins in a row below 3.50 V it shows
+"Niski poziom baterii / Podłącz ładowarkę" instead of the dashboard, on any
+dashboard, and has the device wake only every 12 hours to slow the drain. A
+check-in at 3.60 V or more brings the dashboard back, so after charging press the
+button. A diagnostics double-click still shows diagnostics.
 
 ### Metrics
 

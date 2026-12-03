@@ -11,6 +11,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tablica_core::config::{BitDepth, Config, Device, Schedule};
 use tablica_core::dashboard::{Active, Dashboard, View};
+use tablica_core::device_api::low_battery::LowBatteryStates;
 use tablica_core::device_api::{AppState, ImageStore, router};
 use tablica_core::history::History;
 use tablica_core::render::{Renderer, TemplateSource};
@@ -152,6 +153,8 @@ fn state(data_dir: &Path, templates: TemplateSource) -> AppState {
         history: Arc::new(History::disabled()),
         diag_reads: Arc::new(tokio::sync::Semaphore::new(1)),
         recorder: tablica_core::metrics::Recorder::new(&[], &[]),
+        low_battery: Arc::new(LowBatteryStates::load(Arc::new(History::disabled()))),
+        display_locks: Arc::default(),
     }
 }
 

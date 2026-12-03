@@ -50,6 +50,39 @@ pub struct AppState {
     pub diag_reads: Arc<Semaphore>,
     /// Prometheus instruments; recording never fails or waits on I/O.
     pub recorder: Recorder,
+    /// Which devices get the low-battery screen.
+    pub low_battery: Arc<low_battery::LowBatteryStates>,
+    /// One `/api/display` at a time per device.
+    pub display_locks: Arc<DisplayLocks>,
+}
+
+/// Serialises each device's `/api/display` requests, from reading its telemetry
+/// to recording which screen went out, so a slow request can never publish an
+/// older screen after a newer one.
+#[derive(Default)]
+pub struct DisplayLocks(std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+impl DisplayLocks {
+    async fn lock(&self, device: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(device.to_owned())
+            .or_default()
+            .clone();
+        lock.lock_owned().await
+    }
+
+    /// Whether a request of `device` holds its lock now.
+    #[cfg(test)]
+    fn is_held(&self, device: &str) -> bool {
+        let locks = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.get(device).is_some_and(|l| l.try_lock().is_err())
+    }
 }
 
 const DIAG_SECONDS: u32 = 120;
@@ -114,6 +147,30 @@ pub fn render_dashboard(
         .with_context(|| format!("dashboard `{name}` is not active"))?;
     let view = dashboard.view(now.with_timezone(&state.cfg.timezone))?;
     state.renderer.render(name, &view, depth)
+}
+
+/// The screen `device` gets when diagnostics are not asked for: the low-battery
+/// screen when `low`, otherwise its dashboard.
+async fn render_screen(
+    state: &AppState,
+    device: &Device,
+    now: DateTime<Utc>,
+    low: bool,
+) -> anyhow::Result<Vec<u8>> {
+    let dashboard = device.dashboard.as_str();
+    if low {
+        let view = low_battery::low_battery_view();
+        render_core(
+            state,
+            dashboard,
+            view,
+            device.bit_depth,
+            RenderKind::LowBattery,
+        )
+        .await
+    } else {
+        render_blocking(state, dashboard, now, device.bit_depth, RenderKind::Device).await
+    }
 }
 
 /// [`render_dashboard`] on the blocking pool, so a render never stalls the runtime.
@@ -218,9 +275,15 @@ async fn display(
             .into_response();
         return noted(response, unknown_token(&state.cfg, &headers));
     };
+    let _serial = state.display_locks.lock(&device.name).await;
     let now = (state.clock)();
     let dashboard = device.dashboard.as_str();
     let mut reading = telemetry::reading(&device.mac, now, &headers);
+    // Before the button lock: a state change waits for its save.
+    let low = state
+        .low_battery
+        .observe(&device.mac, reading.battery_v)
+        .await;
     let started = Instant::now();
     let special = matches!(
         header_str(&headers, "special_function"),
@@ -246,11 +309,11 @@ async fn display(
             Err(error) => {
                 warn!(device = %device.name, "diagnostics render failed: {error:#}");
                 diagnostics = false;
-                render_blocking(&state, dashboard, now, device.bit_depth, RenderKind::Device).await
+                render_screen(&state, device, now, low).await
             }
         }
     } else {
-        render_blocking(&state, dashboard, now, device.bit_depth, RenderKind::Device).await
+        render_screen(&state, device, now, low).await
     };
     if rendered.is_ok() {
         reading.render_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
@@ -260,13 +323,22 @@ async fn display(
             reading.image_bytes = i64::try_from(png.len()).ok();
             if diagnostics {
                 state.images.put_diagnostics(&device.name, png, now)
+            } else if low {
+                state.images.put_low_battery(&device.name, png, now)
             } else {
                 state.images.put(&device.name, dashboard, png, now)
             }
         }
         Err(e) => {
             warn!(device = %device.name, "render failed: {e:#}");
-            match state.images.latest(&device.name) {
+            // Only an older image of the same screen: never a stale dashboard with
+            // a 12-hour sleep, nor the warning once the battery has recovered.
+            let previous = if low {
+                state.images.latest_low_battery(&device.name)
+            } else {
+                state.images.latest(&device.name)
+            };
+            match previous {
                 Some(previous) => previous,
                 None => {
                     reading.next_refresh = None;
@@ -292,6 +364,8 @@ async fn display(
     let switch_at = state.dashboards.get(dashboard).and_then(|d| d.switch_at());
     let rate = if diagnostics {
         DIAG_SECONDS
+    } else if low {
+        low_battery::LOW_BATTERY_REFRESH_SECS
     } else {
         refresh_rate(
             now.with_timezone(&state.cfg.timezone),
@@ -300,7 +374,11 @@ async fn display(
         )
     };
     // The kit's partial refresh can leave the wake logo on the panel when changing views.
-    let full_refresh = special || button_state.as_deref().is_some_and(|s| s.diagnostics);
+    // So does a change between the dashboard and the low-battery screen, and the
+    // first reply after a start, when the panel may show either.
+    let screen_changed = !diagnostics && state.low_battery.served(&device.mac, low);
+    let full_refresh =
+        special || screen_changed || button_state.as_deref().is_some_and(|s| s.diagnostics);
     if let Some(button) = button_state.as_deref_mut() {
         button.pending_image = special.then(|| PendingImage {
             filename: filename.clone(),
@@ -595,6 +673,7 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     use axum::body::Body;
     use axum::http::{HeaderMap, Request, StatusCode, header};
@@ -690,6 +769,7 @@ mod tests {
         };
         let renderer = Renderer::new(TemplateSource::Embedded, &dashboards).unwrap();
         let fixed = warsaw(h, m);
+        let low_battery = Arc::new(low_battery::LowBatteryStates::load(history.clone()));
         Fixture {
             state: AppState {
                 cfg: Arc::new(cfg),
@@ -699,6 +779,8 @@ mod tests {
                 clock: Arc::new(move || fixed),
                 history,
                 diag_reads: Arc::new(Semaphore::new(1)),
+                low_battery,
+                display_locks: Arc::default(),
                 recorder: Recorder::new(
                     &[
                         ("kitchen".to_owned(), "alpha".to_owned()),
@@ -1106,6 +1188,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let history = open_history(dir.path(), warsaw(7, 0));
         let f = fixture_with(7, 0, history.clone(), dir.path().to_owned());
+        // Warm up: the first reply after a start always asks for a full refresh.
+        let warm_up = get("/api/display", &[("Access-Token", "kitchen-key")]);
+        send(&f.state, warm_up).await;
         let (_, _, plain) = send(
             &f.state,
             get("/api/display", &[("Access-Token", "kitchen-key")]),
@@ -1310,6 +1395,292 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
+    /// One router for a whole test, so the diagnostics button state carries over.
+    struct App(Router);
+
+    impl App {
+        fn new(state: &AppState) -> Self {
+            App(router(state.clone()))
+        }
+
+        async fn bytes(&self, req: Request<Body>) -> (StatusCode, Vec<u8>) {
+            let resp = self.0.clone().oneshot(req).await.unwrap();
+            let status = resp.status();
+            (
+                status,
+                resp.into_body()
+                    .collect()
+                    .await
+                    .unwrap()
+                    .to_bytes()
+                    .to_vec(),
+            )
+        }
+
+        /// `/api/display` as kitchen at `volts` (none: no header), pressed or not.
+        async fn display(&self, volts: Option<&str>, pressed: bool) -> (StatusCode, Value) {
+            let mut headers = vec![("Access-Token", "kitchen-key")];
+            if let Some(v) = volts {
+                headers.push(("Battery-Voltage", v));
+            }
+            if pressed {
+                headers.push(("special_function", "guest_mode"));
+            }
+            let (status, body) = self.bytes(get("/api/display", &headers)).await;
+            let json = serde_json::from_slice(&body)
+                .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&body)));
+            (status, json)
+        }
+
+        async fn ok(&self, volts: Option<&str>) -> Value {
+            let (status, reply) = self.display(volts, false).await;
+            assert_eq!(status, StatusCode::OK, "{reply}");
+            reply
+        }
+
+        async fn image(&self, reply: &Value) -> Vec<u8> {
+            let uri = format!("/images/{}.png", reply["filename"].as_str().unwrap());
+            let (status, bytes) = self.bytes(get(&uri, &[])).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            bytes
+        }
+    }
+
+    fn name(reply: &Value) -> &str {
+        reply["filename"].as_str().unwrap()
+    }
+
+    /// The low-battery screen as `/preview` renders it at 2 bits.
+    async fn low_battery_png(state: &AppState) -> Vec<u8> {
+        let (status, _, body) = send(state, get("/preview/low-battery.png", &[])).await;
+        assert_eq!(status, StatusCode::OK);
+        body
+    }
+
+    /// A template directory holding a valid stub dashboard plus `extra` files.
+    fn template_dir(extra: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("stub.html"), super::stub::TEMPLATE).unwrap();
+        for (file, body) in extra {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        dir
+    }
+
+    fn use_templates(state: &mut AppState, dir: &std::path::Path) {
+        state.renderer =
+            Arc::new(Renderer::new(TemplateSource::Dir(dir.into()), &state.dashboards).unwrap());
+    }
+
+    #[tokio::test]
+    async fn low_battery_two_low_check_ins_serve_the_screen() {
+        let f = fixture();
+        let app = App::new(&f.state);
+        let first = app.ok(Some("3.45")).await;
+        assert_eq!(first["refresh_rate"], 900);
+        assert!(name(&first).starts_with("alpha-"), "{first}");
+        let second = app.ok(Some("3.44")).await;
+        assert_eq!(second["refresh_rate"], 43_200);
+        assert!(name(&second).starts_with("lowb1-"), "{second}");
+        assert_eq!(second["maximum_compatibility"], true);
+        assert_eq!(app.image(&second).await, low_battery_png(&f.state).await);
+        let third = app.ok(None).await;
+        assert_eq!(third["filename"], second["filename"]);
+        assert_eq!(third["maximum_compatibility"], false);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn low_battery_overlapping_check_ins_finish_in_order() {
+        let f = fixture();
+        let app = Arc::new(App::new(&f.state));
+        app.ok(Some("4.0")).await;
+        // A slow dashboard render for a first low check-in...
+        let (release, start) = f.alpha.stall_next_render();
+        let slow = tokio::spawn({
+            let app = app.clone();
+            async move { app.ok(Some("3.45")).await }
+        });
+        tokio::task::spawn_blocking(move || start.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap()
+            .expect("the render started");
+        assert!(
+            f.state.display_locks.is_held("kitchen"),
+            "the slow request holds the lock"
+        );
+        // ...and a retry that latches the warning while it is still running.
+        let latch = tokio::spawn({
+            let app = app.clone();
+            async move { app.ok(Some("3.44")).await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        release.send(()).unwrap();
+        let slow = slow.await.unwrap();
+        let latch = latch.await.unwrap();
+        assert!(name(&slow).starts_with("alpha-"), "{slow}");
+        assert!(name(&latch).starts_with("lowb1-"), "{latch}");
+        // The panel shows the warning, so charging must redraw fully.
+        let back = app.ok(Some("4.15")).await;
+        assert_eq!(back["maximum_compatibility"], true, "{back}");
+    }
+
+    #[tokio::test]
+    async fn low_battery_ignores_the_schedule() {
+        for (h, m, normal) in [(23, 0, 7 * 3600), (17, 50, 660)] {
+            let f = fixture_at(h, m);
+            let app = App::new(&f.state);
+            assert_eq!(app.ok(Some("3.45")).await["refresh_rate"], normal);
+            assert_eq!(app.ok(Some("3.45")).await["refresh_rate"], 43_200);
+        }
+    }
+
+    #[tokio::test]
+    async fn low_battery_charging_returns_the_dashboard() {
+        let f = fixture();
+        let app = App::new(&f.state);
+        let before = app.ok(None).await;
+        app.ok(Some("3.45")).await;
+        app.ok(Some("3.45")).await;
+        let back = app.ok(Some("4.15")).await;
+        assert_eq!(back["refresh_rate"], 900);
+        assert_eq!(back["filename"], before["filename"]);
+        assert_eq!(back["maximum_compatibility"], true);
+        assert_eq!(app.ok(Some("4.15")).await["maximum_compatibility"], false);
+    }
+
+    #[tokio::test]
+    async fn low_battery_is_per_device() {
+        let f = fixture();
+        let app = App::new(&f.state);
+        app.ok(Some("3.45")).await;
+        app.ok(Some("3.45")).await;
+        let (_, office) = send_json(
+            &f.state,
+            get(
+                "/api/display",
+                &[("Access-Token", "office-key"), ("Battery-Voltage", "3.45")],
+            ),
+        )
+        .await;
+        assert_eq!(office["refresh_rate"], 900);
+        assert!(name(&office).starts_with("bravo-"), "{office}");
+    }
+
+    #[tokio::test]
+    async fn low_battery_two_lows_across_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = open_history(dir.path(), warsaw(7, 0));
+        let f = fixture_with(7, 0, history.clone(), dir.path().to_owned());
+        App::new(&f.state).ok(Some("3.45")).await;
+        history.shutdown();
+        drop(f);
+        let history = open_history(dir.path(), warsaw(7, 0));
+        let f = fixture_with(7, 0, history, dir.path().to_owned());
+        let reply = App::new(&f.state).ok(Some("3.45")).await;
+        assert!(name(&reply).starts_with("lowb1-"), "{reply}");
+        assert_eq!(reply["refresh_rate"], 43_200);
+        assert_eq!(reply["maximum_compatibility"], true);
+    }
+
+    #[tokio::test]
+    async fn low_battery_diagnostics_round_trip() {
+        let mut f = fixture();
+        Arc::make_mut(&mut f.state.cfg).devices[0].diagnostics_button = true;
+        let app = App::new(&f.state);
+        app.ok(Some("3.45")).await;
+        let low = app.ok(Some("3.45")).await;
+        assert!(name(&low).starts_with("lowb1-"), "{low}");
+        for second_press_returns in [false, true] {
+            let (_, diag) = app.display(Some("3.45"), true).await;
+            assert!(name(&diag).starts_with("diag1-"), "{diag}");
+            assert_eq!(diag["refresh_rate"], 120);
+            // A retried press before the image download offers the same view.
+            let (_, retry) = app.display(Some("3.45"), true).await;
+            assert_eq!(retry["filename"], diag["filename"]);
+            app.image(&retry).await;
+            let back = if second_press_returns {
+                let (_, back) = app.display(Some("3.45"), true).await;
+                app.image(&back).await;
+                back
+            } else {
+                app.ok(Some("3.45")).await
+            };
+            assert_eq!(back["filename"], low["filename"], "{back}");
+            assert_eq!(back["refresh_rate"], 43_200);
+        }
+    }
+
+    #[tokio::test]
+    async fn low_battery_failed_diagnostics_render_shows_the_warning() {
+        let mut f = fixture();
+        Arc::make_mut(&mut f.state.cfg).devices[0].diagnostics_button = true;
+        let expected = low_battery_png(&f.state).await;
+        let app = App::new(&f.state);
+        let dashboard = app.ok(Some("4.0")).await;
+        assert!(name(&dashboard).starts_with("alpha-"));
+        app.ok(Some("3.45")).await;
+        let dir = template_dir(&[("diag.html", "{% invalid %}")]);
+        use_templates(&mut f.state, dir.path());
+        let app = App(router(f.state.clone()));
+        let (status, reply) = app.display(Some("3.45"), true).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(name(&reply).starts_with("lowb1-"), "{reply}");
+        assert_eq!(reply["refresh_rate"], 43_200);
+        assert_eq!(app.image(&reply).await, expected);
+    }
+
+    #[tokio::test]
+    async fn low_battery_render_failure_keeps_screen_kinds_apart() {
+        let mut f = fixture();
+        let dashboard = App::new(&f.state).ok(Some("4.0")).await;
+        let dir = template_dir(&[("low_battery.html", "{% invalid %}")]);
+        use_templates(&mut f.state, dir.path());
+        let app = App::new(&f.state);
+        app.ok(Some("3.45")).await;
+        let (status, _) = app.display(Some("3.45"), false).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no stale dashboard"
+        );
+        std::fs::remove_file(dir.path().join("low_battery.html")).unwrap();
+        let low = app.ok(Some("3.45")).await;
+        assert!(name(&low).starts_with("lowb1-"), "{low}");
+        assert_eq!(low["refresh_rate"], 43_200);
+        assert_eq!(low["maximum_compatibility"], true);
+        // Recovery with the dashboard broken: the cached dashboard, never the warning.
+        f.alpha.fail_render.store(true, Ordering::SeqCst);
+        let back = app.ok(Some("4.15")).await;
+        assert_eq!(back["filename"], dashboard["filename"]);
+        assert_eq!(back["refresh_rate"], 900);
+        assert_eq!(back["maximum_compatibility"], true);
+    }
+
+    #[tokio::test]
+    async fn low_battery_recovery_without_cached_dashboard_is_503() {
+        let mut f = fixture();
+        let app = App::new(&f.state);
+        app.ok(Some("3.45")).await;
+        let low = app.ok(Some("3.45")).await;
+        f.state.images = Arc::new(ImageStore::new());
+        let app = App::new(&f.state);
+        let again = app.ok(Some("3.45")).await;
+        assert!(name(&again).starts_with("lowb1-"), "{again}");
+        assert_eq!(f.state.images.latest("kitchen"), None);
+        f.alpha.fail_render.store(true, Ordering::SeqCst);
+        let (status, _) = app.display(Some("4.15"), false).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "never the warning");
+        f.alpha.fail_render.store(false, Ordering::SeqCst);
+        let back = app.ok(Some("4.15")).await;
+        assert!(name(&back).starts_with("alpha-"), "{back}");
+        assert_eq!(back["maximum_compatibility"], true);
+        assert_eq!(app.ok(Some("4.15")).await["maximum_compatibility"], false);
+        // Back on: the same low-battery pixels keep their first filename.
+        app.ok(Some("3.45")).await;
+        assert_eq!(app.ok(Some("3.45")).await["filename"], again["filename"]);
+        let _ = low;
+    }
+
     #[tokio::test]
     async fn failed_diagnostics_render_returns_the_dashboard() {
         let dir = tempfile::tempdir().unwrap();
@@ -1378,7 +1749,9 @@ mod tests {
         assert_eq!(first["special_function"], "none");
         assert_eq!(first["update_firmware"], false);
         assert_eq!(first["firmware_url"], Value::Null);
-        assert_eq!(first["maximum_compatibility"], false);
+        // The first reply after a start redraws fully: the panel may show anything.
+        assert_eq!(first["maximum_compatibility"], true);
+        assert_eq!(second["maximum_compatibility"], false);
         assert_eq!(first["temperature_profile"], "default");
         assert_eq!(
             first["image_url"],

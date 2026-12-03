@@ -12,6 +12,7 @@ use tracing::{info, warn};
 
 use crate::config::{Device, Loaded};
 use crate::dashboard::{Active, Dashboard, PrepareContext};
+use crate::device_api::low_battery::LowBatteryStates;
 use crate::device_api::{self, AppState, Clock, ImageStore};
 use crate::history::History;
 use crate::metrics::{self, Recorder, ScrapeContext};
@@ -57,6 +58,7 @@ pub fn prepare_state(
         .collect();
     let dashboard_names: Vec<&str> = active.keys().copied().collect();
     let recorder = Recorder::new(&device_dashboards, &dashboard_names);
+    let low_battery = Arc::new(LowBatteryStates::load(history.clone()));
     let state = AppState {
         cfg,
         dashboards: Arc::new(active),
@@ -65,6 +67,8 @@ pub fn prepare_state(
         history,
         diag_reads: Arc::new(Semaphore::new(1)),
         recorder,
+        low_battery,
+        display_locks: Arc::default(),
         clock,
     };
     Ok((state, ordered))
