@@ -2,6 +2,7 @@
 
 mod access_log;
 pub mod images;
+pub mod low_battery;
 pub mod refresh;
 #[cfg(test)]
 pub(crate) mod stub;
