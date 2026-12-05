@@ -25,9 +25,9 @@ rather than "the Internet is broken".
 
 ```toml
 [homelab.pihole]
-host = "192.168.1.53"            # port 53 unless given: "192.168.1.53:5353"
+host = "192.0.2.53"              # port 53 unless given: "192.0.2.53:5353"
 blocked_name = "doubleclick.net" # optional, this is the default
-home_name = "nas.home.lan"       # optional; without it the home-zone check is skipped
+home_name = "nas.home.example"   # optional; without it the home-zone check is skipped
 ```
 
 `host` is an IP address, never a hostname, so the check never depends on the DNS it is
@@ -70,16 +70,17 @@ Calm: one row after `Sieć`, since DNS belongs with the network:
 
 No value on the right: the API would be needed for one, and a lookup time isn't worth a
 glance. In the problem state, the healthy `DNS` row becomes a `✓ DNS` chip. A DNS card
-sorts with the others by kind (errors, then warnings, then no-data) and counts toward the
-three-card limit.
+sorts with the others by kind (errors, then warnings, then no-data), after the UniFi and NAS
+cards of the same kind, and counts toward the three-card limit.
 
 ## Approach
 
 Considered for the lookup:
 
 1. **Hand-written `A` query over `tokio::net::UdpSocket`** (chosen). Build one query,
-   check the reply's ID, read the rcode and the `A` records (skipping names, including
-   compressed ones). About 80 lines and no new dependency. Testable against a fake server
+   check the reply's ID and echoed question, read the rcode and the `A` records that belong
+   to the queried name or its CNAME chain (names decoded with a bounded decoder, since they
+   can be compressed). About 80 lines and no new dependency. Testable against a fake server
    on `127.0.0.1` with a random port, which is why `host` takes an optional port.
 2. `hickory-resolver`: a full resolver with caching, search domains and system config,
    none of which is wanted here, and a much bigger dependency tree.
