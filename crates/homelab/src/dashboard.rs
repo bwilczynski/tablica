@@ -13,8 +13,10 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::config::{HomelabConfig, SynologyConfig, TwydoConfig, UnifiConfig};
+use crate::config::{HomelabConfig, PiholeConfig, SynologyConfig, TwydoConfig, UnifiConfig};
+use crate::dns::Retry;
 use crate::health_view::SourceInput;
+use crate::pihole::{self, PiholeSnapshot};
 use crate::synology::{self, SynologySnapshot};
 use crate::tasks_view::{TWYDO_EVERY, TWYDO_STALE_AFTER};
 use crate::twydo::TwydoSnapshot;
@@ -54,6 +56,7 @@ pub struct HomelabCaches {
     pub twydo: SourceCache<TwydoSnapshot>,
     pub unifi: SourceCache<UnifiSnapshot>,
     pub synology: SourceCache<SynologySnapshot>,
+    pub pihole: SourceCache<PiholeSnapshot>,
     pub weather: SourceCache<Weather>,
 }
 
@@ -63,6 +66,7 @@ impl Default for HomelabCaches {
             twydo: SourceCache::memory(),
             unifi: SourceCache::memory(),
             synology: SourceCache::memory(),
+            pihole: SourceCache::memory(),
             weather: SourceCache::memory(),
         }
     }
@@ -124,7 +128,7 @@ impl HomelabDashboard {
             return Vec::new();
         };
         let c = &*self.caches;
-        let all: [(&'static str, bool, &dyn Probe, chrono::Duration); 4] = [
+        let all: [(&'static str, bool, &dyn Probe, chrono::Duration); 5] = [
             ("twydo", cfg.twydo.is_some(), &c.twydo, SOURCE_MAX_AGE),
             ("unifi", cfg.unifi.is_some(), &c.unifi, SOURCE_MAX_AGE),
             (
@@ -133,6 +137,7 @@ impl HomelabDashboard {
                 &c.synology,
                 SOURCE_MAX_AGE,
             ),
+            ("pihole", cfg.pihole.is_some(), &c.pihole, SOURCE_MAX_AGE),
             (
                 "weather",
                 cfg.weather.is_some(),
@@ -211,6 +216,13 @@ impl Dashboard for HomelabDashboard {
                 async move { poll_synology(&c, &caches.synology, LIBRARY_TIMEOUT).await }
             }));
         }
+        if let Some(c) = cfg.pihole {
+            let caches = self.caches.clone();
+            handles.push(spawn("pihole", HEALTH_EVERY).start(move || {
+                let (c, caches) = (c.clone(), caches.clone());
+                async move { poll_pihole(&c, &caches.pihole, pihole::RETRY).await }
+            }));
+        }
         if let Some(c) = cfg.weather {
             let this = self.clone();
             handles.push(spawn("weather", WEATHER_EVERY).start(move || {
@@ -227,6 +239,7 @@ impl Dashboard for HomelabDashboard {
         let weather = c.weather.get();
         let unifi = c.unifi.get();
         let synology = c.synology.get();
+        let pihole = c.pihole.get();
         let view = view::build(
             now,
             self.cfg.as_ref(),
@@ -240,6 +253,10 @@ impl Dashboard for HomelabDashboard {
                 synology: SourceInput {
                     data: synology.as_ref(),
                     failing: c.synology.status().failing,
+                },
+                pihole: SourceInput {
+                    data: pihole.as_ref(),
+                    failing: c.pihole.status().failing,
                 },
             },
         );
@@ -351,6 +368,15 @@ async fn poll_synology(
     store("synology", cache, r, |s| s.status_at)
 }
 
+async fn poll_pihole(
+    cfg: &PiholeConfig,
+    cache: &SourceCache<PiholeSnapshot>,
+    retry: Retry,
+) -> Outcome {
+    let r = pihole::fetch(cfg, retry).await;
+    store("pihole", cache, r, |_| Utc::now())
+}
+
 /// Stores a good result stamped by `at`, or records the error and keeps the old data.
 /// Error texts carry no credentials and no task titles.
 fn store<T: Serialize + DeserializeOwned + Clone>(
@@ -432,6 +458,45 @@ mod tests {
         assert_eq!(caches.unifi.get().unwrap(), before);
         assert!(caches.unifi.status().failing);
         assert!(caches.unifi.last_error().is_some());
+    }
+
+    #[tokio::test]
+    async fn pihole_poll_failure_records_error() {
+        use crate::dns::fake;
+        let (server, _) = fake::serve(Default::default()).await;
+        let caches = HomelabCaches::default();
+        let pihole = PiholeConfig {
+            server,
+            blocked_name: "doubleclick.net".into(),
+            home_name: None,
+        };
+        let retry = Retry {
+            tries: 1,
+            timeout: Duration::from_millis(100),
+        };
+        assert_eq!(
+            poll_pihole(&pihole, &caches.pihole, retry).await,
+            Outcome::Failed
+        );
+        // Through the dashboard, so the health entry is wired to this cache.
+        let cfg = HomelabConfig {
+            pihole: Some(pihole),
+            ..sample_config()
+        };
+        let d = HomelabDashboard::seeded(cfg, Warsaw, caches);
+        let health = d.health(Utc::now());
+        assert_eq!(
+            health["pihole"]["last_error"],
+            format!("example.com: no answer from {server}")
+        );
+        assert!(health["unifi"]["last_error"].is_null());
+        let failing: Vec<_> = d
+            .sources(Utc::now())
+            .into_iter()
+            .filter(|s| s.failing)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(failing, ["pihole"]);
     }
 
     #[tokio::test]

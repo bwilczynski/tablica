@@ -142,6 +142,12 @@ pub const DISKS_PROBLEM: &str = "Dyski: problem";
 pub const BACKUPS_PROBLEM: &str = "Kopia zapasowa: problem";
 pub const CONTAINERS_PROBLEM: &str = "Kontenery: problem";
 pub const TWYDO_SYNC: &str = "Twydo: synchronizacja";
+pub const ROW_DNS: &str = "DNS";
+pub const DNS_DOWN: &str = "DNS nie działa";
+pub const DNS_NO_ANSWER: &str = "Pi-hole nie odpowiada";
+pub const DNS_BLOCKING_OFF: &str = "DNS: blokowanie wyłączone";
+pub const DNS_HOME_ZONE: &str = "DNS: brak strefy domowej";
+pub const DNS_NO_DATA: &str = "DNS: brak danych";
 
 /// Polish plural form index: 0 for one, 1 for 2–4 (not 12–14), 2 otherwise.
 fn plural(n: usize) -> usize {

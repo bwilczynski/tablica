@@ -9,6 +9,7 @@ use tablica_weather::Weather;
 
 use crate::config::HomelabConfig;
 use crate::health_view::{HealthInputs, RightColumn, SourceInput, build_right};
+use crate::pihole::PiholeSnapshot;
 use crate::synology::SynologySnapshot;
 use crate::tasks_view::{TaskColumn, build_tasks};
 use crate::text;
@@ -34,11 +35,13 @@ pub struct HomelabView {
 ///
 /// Twydo and weather freshness come from their age alone; UniFi and Synology
 /// also need whether the latest poll failed, which turns them into "brak danych".
+/// Pi-hole needs it too: a failing Pi-hole is an error card.
 pub struct ViewInputs<'a> {
     pub twydo: Option<&'a Stamped<TwydoSnapshot>>,
     pub weather: Option<&'a Stamped<Weather>>,
     pub unifi: SourceInput<'a, UnifiSnapshot>,
     pub synology: SourceInput<'a, SynologySnapshot>,
+    pub pihole: SourceInput<'a, PiholeSnapshot>,
 }
 
 pub fn build(
@@ -64,12 +67,15 @@ pub fn build(
         now,
         unifi: cfg.unifi.as_ref().map(|_| inputs.unifi),
         synology: cfg.synology.as_ref().map(|_| inputs.synology),
+        pihole: cfg.pihole.as_ref().map(|_| inputs.pihole),
+        pihole_home: cfg.pihole.as_ref().and_then(|p| p.home_name.as_deref()),
         twydo_sync,
     };
     // Weather alone earns the column only with forecast tiles to show; its
     // notes live in the header.
     let any_right = cfg.unifi.is_some()
         || cfg.synology.is_some()
+        || cfg.pihole.is_some()
         || !weather.forecast.is_empty()
         || twydo_sync.is_some();
     HomelabView {
@@ -93,7 +99,7 @@ pub fn build(
 mod tests {
     use super::*;
     use crate::test_support::{
-        calm_synology, calm_unifi, sample_config, sample_twydo, sample_weather,
+        calm_pihole, calm_synology, calm_unifi, sample_config, sample_twydo, sample_weather,
     };
     use chrono::TimeZone;
     use chrono_tz::Europe::Warsaw;
@@ -107,6 +113,7 @@ mod tests {
             twydo: None,
             unifi: None,
             synology: None,
+            pihole: None,
             weather: None,
         }
     }
@@ -116,6 +123,7 @@ mod tests {
         weather: Stamped<Weather>,
         unifi: Stamped<UnifiSnapshot>,
         synology: Stamped<SynologySnapshot>,
+        pihole: Stamped<PiholeSnapshot>,
     }
 
     impl Caches {
@@ -125,6 +133,7 @@ mod tests {
                 weather: sample_weather(now()),
                 unifi: calm_unifi(now()),
                 synology: calm_synology(now()),
+                pihole: calm_pihole(now()),
             }
         }
 
@@ -138,6 +147,10 @@ mod tests {
                 },
                 synology: SourceInput {
                     data: Some(&self.synology),
+                    failing: false,
+                },
+                pihole: SourceInput {
+                    data: Some(&self.pihole),
                     failing: false,
                 },
             }

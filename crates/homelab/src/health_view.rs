@@ -5,6 +5,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use tablica_core::cache::Stamped;
 
+use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::text;
 use crate::unifi::{Level, UPGRADING, UnifiSnapshot, WanState};
@@ -21,6 +22,9 @@ pub struct HealthInputs<'a> {
     /// `None`: not configured.
     pub unifi: Option<SourceInput<'a, UnifiSnapshot>>,
     pub synology: Option<SourceInput<'a, SynologySnapshot>>,
+    pub pihole: Option<SourceInput<'a, PiholeSnapshot>>,
+    /// The configured `home_name`, the detail of the home-zone card.
+    pub pihole_home: Option<&'a str>,
     /// Twydo's sync headline when it reports attention.
     pub twydo_sync: Option<&'a str>,
 }
@@ -125,6 +129,12 @@ pub fn build_right(inputs: &HealthInputs) -> RightColumn {
     if let Some(s) = synology {
         synology_cards(s, &mut cards);
     }
+    // After UniFi and the NAS, so within a kind DNS never pushes their cards
+    // past the limit.
+    let pihole = pihole_live(inputs.pihole.as_ref(), &mut cards);
+    if let Some(p) = pihole {
+        pihole_cards(p, inputs.pihole_home, &mut cards);
+    }
     if let Some(headline) = inputs.twydo_sync {
         cards.push(CardKind::Warn, text::TWYDO_SYNC, Some(headline.to_string()));
     }
@@ -149,6 +159,7 @@ pub fn build_right(inputs: &HealthInputs) -> RightColumn {
     if calm {
         col.rows = [
             unifi.map(unifi_rows),
+            pihole.map(|_| vec![row(text::ROW_DNS, "")]),
             synology.map(synology_rows),
             unifi.map(unifi_quiet_rows),
         ]
@@ -158,6 +169,7 @@ pub fn build_right(inputs: &HealthInputs) -> RightColumn {
         .collect();
     } else {
         col.chips = unifi.map(unifi_chips).unwrap_or_default();
+        col.chips.extend(pihole.and_then(pihole_chip));
         col.chips
             .extend(synology.map(synology_chips).unwrap_or_default());
         col.counts = unifi.and_then(counts);
@@ -186,6 +198,46 @@ fn live<'a, T>(
             None
         }
     }
+}
+
+/// A failing Pi-hole is the finding itself: an error card, not "brak danych".
+fn pihole_live<'a>(
+    input: Option<&SourceInput<'a, PiholeSnapshot>>,
+    cards: &mut Cards,
+) -> Option<&'a PiholeSnapshot> {
+    let input = input?;
+    match input.data {
+        _ if input.failing => {
+            cards.push(
+                CardKind::Error,
+                text::DNS_DOWN,
+                Some(text::DNS_NO_ANSWER.to_string()),
+            );
+            None
+        }
+        None => {
+            cards.push(CardKind::NoData, text::DNS_NO_DATA, None);
+            None
+        }
+        Some(s) => Some(&s.data),
+    }
+}
+
+fn pihole_cards(p: &PiholeSnapshot, home: Option<&str>, cards: &mut Cards) {
+    if !p.blocking {
+        cards.push(CardKind::Warn, text::DNS_BLOCKING_OFF, None);
+    }
+    if p.home_zone == Some(false) {
+        cards.push(CardKind::Warn, text::DNS_HOME_ZONE, home.map(String::from));
+    }
+}
+
+/// `✓ DNS`, unless the snapshot has a card of its own.
+fn pihole_chip(p: &PiholeSnapshot) -> Option<Chip> {
+    if p.has_problem() {
+        return None;
+    }
+    chip(false, Some(String::new()), text::ROW_DNS, Info::default())
 }
 
 fn unifi_cards(u: &UnifiSnapshot, now: DateTime<Tz>, cards: &mut Cards) {
@@ -646,8 +698,33 @@ mod tests {
             now: now(),
             unifi,
             synology,
+            pihole: None,
+            pihole_home: None,
             twydo_sync: None,
         }
+    }
+
+    const HOME: &str = "nas.home.example";
+
+    fn dns(blocking: bool, home_zone: Option<bool>) -> Stamped<PiholeSnapshot> {
+        Stamped {
+            data: PiholeSnapshot {
+                blocking,
+                home_zone,
+            },
+            fetched_at: at(14, 25),
+        }
+    }
+
+    /// `inputs` with a configured Pi-hole.
+    fn with_pihole<'a>(
+        mut i: HealthInputs<'a>,
+        data: Option<&'a Stamped<PiholeSnapshot>>,
+        failing: bool,
+    ) -> HealthInputs<'a> {
+        i.pihole = Some(SourceInput { data, failing });
+        i.pihole_home = Some(HOME);
+        i
     }
 
     fn area(level: Level, problems: &[&str]) -> Option<AreaState> {
@@ -1431,5 +1508,149 @@ mod tests {
         let col = build_right(&inputs(None, None));
         assert!(col.calm);
         assert!(col.rows.is_empty());
+    }
+
+    // ---- Pi-hole ----
+
+    #[test]
+    fn calm_shows_dns_row_after_network() {
+        let (u, s, p) = (
+            calm_unifi(now()),
+            calm_synology(now()),
+            dns(true, Some(true)),
+        );
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&p), false));
+        assert!(col.calm);
+        let labels: Vec<&str> = rows(&col).iter().map(|r| r.0).collect();
+        assert_eq!(labels[..5], ["Internet", "Sieć", "DNS", "NAS", "Dysk"]);
+        assert_eq!(marked(&col)[2], ("✓", "DNS", "", None));
+    }
+
+    #[test]
+    fn failing_pihole_is_an_error_card_not_grey() {
+        let (u, s, p) = (
+            calm_unifi(now()),
+            calm_synology(now()),
+            dns(true, Some(true)),
+        );
+        for data in [Some(&p), None] {
+            let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), data, true));
+            assert_eq!(headlines(&col), ["DNS nie działa"]);
+            assert_eq!(kinds(&col), [CardKind::Error]);
+            assert_eq!(details(&col), [Some("Pi-hole nie odpowiada")]);
+            assert!(!chips(&col).iter().any(|c| c.contains("DNS")));
+        }
+    }
+
+    #[test]
+    fn pihole_before_first_poll_is_no_data() {
+        let (u, s) = (calm_unifi(now()), calm_synology(now()));
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), None, false));
+        assert_eq!(headlines(&col), ["DNS: brak danych"]);
+        assert_eq!(kinds(&col), [CardKind::NoData]);
+        assert_eq!(details(&col), [None]);
+    }
+
+    #[test]
+    fn blocking_off_is_a_warn_card() {
+        let (u, s, p) = (
+            calm_unifi(now()),
+            calm_synology(now()),
+            dns(false, Some(true)),
+        );
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&p), false));
+        assert_eq!(headlines(&col), ["DNS: blokowanie wyłączone"]);
+        assert_eq!(kinds(&col), [CardKind::Warn]);
+        assert_eq!(details(&col), [None]);
+    }
+
+    #[test]
+    fn home_zone_missing_is_a_warn_card_naming_it() {
+        let (u, s, p) = (
+            calm_unifi(now()),
+            calm_synology(now()),
+            dns(true, Some(false)),
+        );
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&p), false));
+        assert_eq!(headlines(&col), ["DNS: brak strefy domowej"]);
+        assert_eq!(kinds(&col), [CardKind::Warn]);
+        assert_eq!(details(&col), [Some(HOME)]);
+    }
+
+    #[test]
+    fn both_dns_warnings_no_dns_chip() {
+        let (u, s, p) = (
+            calm_unifi(now()),
+            calm_synology(now()),
+            dns(false, Some(false)),
+        );
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&p), false));
+        assert_eq!(
+            headlines(&col),
+            ["DNS: blokowanie wyłączone", "DNS: brak strefy domowej"]
+        );
+        assert!(!chips(&col).iter().any(|c| c.contains("DNS")));
+    }
+
+    #[test]
+    fn dns_cards_follow_other_sources() {
+        let u = calm_unifi(now());
+        let down = dns(true, Some(true));
+
+        // Three NAS errors fill the cards; the DNS error is the "+1".
+        let mut s = calm_synology(now());
+        s.data.system = area(Level::Error, &[]);
+        s.data.volumes = area(Level::Error, &[]);
+        s.data.disks = area(Level::Error, &[]);
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&down), true));
+        assert_eq!(
+            headlines(&col),
+            ["NAS: ostrzeżenie", "Wolumin: problem", "Dyski: problem"]
+        );
+        assert_eq!(col.more_cards.as_deref(), Some("+1"));
+
+        // An error still beats an earlier source's warning.
+        let mut s = calm_synology(now());
+        s.data.system = area(Level::Warn, &[]);
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&down), true));
+        assert_eq!(headlines(&col), ["DNS nie działa", "NAS: ostrzeżenie"]);
+
+        // A DNS warning past the limit still has its card: no healthy chip.
+        let mut s = calm_synology(now());
+        s.data.system = area(Level::Warn, &[]);
+        s.data.disks = area(Level::Warn, &[]);
+        s.data.containers = area(Level::Warn, &[]);
+        let off = dns(false, Some(true));
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&off), false));
+        assert_eq!(
+            headlines(&col),
+            ["NAS: ostrzeżenie", "Dyski: problem", "Kontenery: problem"]
+        );
+        assert_eq!(col.more_cards.as_deref(), Some("+1"));
+        assert!(!chips(&col).iter().any(|c| c.contains("DNS")));
+    }
+
+    #[test]
+    fn pihole_chip_when_others_have_problems() {
+        let (u, p) = (calm_unifi(now()), dns(true, Some(true)));
+        let mut s = calm_synology(now());
+        s.data.system = area(Level::Error, &["fan failed"]);
+        let col = build_right(&with_pihole(inputs(ok(&u), ok(&s)), Some(&p), false));
+        let c = chips(&col);
+        let at = c.iter().position(|c| c == "✓ DNS").expect("DNS chip");
+        assert!(c[..at].iter().any(|c| c.contains("Internet")), "{c:?}");
+        assert!(c[at + 1..].iter().any(|c| c.contains("Dysk")), "{c:?}");
+    }
+
+    #[test]
+    fn pihole_unconfigured_draws_nothing() {
+        let u = calm_unifi(now());
+        let mut s = calm_synology(now());
+        let col = build_right(&inputs(ok(&u), ok(&s)));
+        assert!(!rows(&col).iter().any(|r| r.0 == "DNS"));
+        s.data.system = area(Level::Error, &[]);
+        let col = build_right(&inputs(ok(&u), ok(&s)));
+        assert!(!chips(&col).iter().any(|c| c.contains("DNS")));
+        assert!(!headlines(&col).iter().any(|h| h.contains("DNS")));
     }
 }

@@ -244,6 +244,7 @@ fn worst_case_view() -> View {
     synology.data.backups = bad();
 
     let weather = sample_weather(now);
+    let pihole = crate::test_support::calm_pihole(now);
     let v = view::build(
         now,
         Some(&sample_config()),
@@ -256,6 +257,10 @@ fn worst_case_view() -> View {
             },
             synology: SourceInput {
                 data: Some(&synology),
+                failing: false,
+            },
+            pihole: SourceInput {
+                data: Some(&pihole),
                 failing: false,
             },
         },
@@ -287,6 +292,7 @@ fn crowded_view() -> View {
     unifi.data.updates = Some(1);
     let synology = calm_synology(now);
     let (twydo, weather) = (sample_twydo(now), sample_weather(now));
+    let pihole = crate::test_support::calm_pihole(now);
     let v = view::build(
         now,
         Some(&sample_config()),
@@ -300,6 +306,10 @@ fn crowded_view() -> View {
             synology: SourceInput {
                 data: Some(&synology),
                 failing: true,
+            },
+            pihole: SourceInput {
+                data: Some(&pihole),
+                failing: false,
             },
         },
     );
@@ -336,6 +346,7 @@ fn info_rows_view() -> View {
         problems: vec!["volume_1 repairing".into()],
     });
     let (twydo, weather) = (sample_twydo(now), sample_weather(now));
+    let pihole = crate::test_support::calm_pihole(now);
     let v = view::build(
         now,
         Some(&sample_config()),
@@ -348,6 +359,10 @@ fn info_rows_view() -> View {
             },
             synology: SourceInput {
                 data: Some(&synology),
+                failing: false,
+            },
+            pihole: SourceInput {
+                data: Some(&pihole),
                 failing: false,
             },
         },
@@ -596,6 +611,7 @@ fn homelab_view(twydo: &Stamped<TwydoSnapshot>, full: bool) -> HomelabView {
         sample_config()
     };
     let (unifi, synology, weather) = (calm_unifi(now), calm_synology(now), sample_weather(now));
+    let pihole = crate::test_support::calm_pihole(now);
     let v: HomelabView = view::build(
         now,
         Some(&cfg),
@@ -608,6 +624,10 @@ fn homelab_view(twydo: &Stamped<TwydoSnapshot>, full: bool) -> HomelabView {
             },
             synology: SourceInput {
                 data: Some(&synology),
+                failing: false,
+            },
+            pihole: SourceInput {
+                data: Some(&pihole),
                 failing: false,
             },
         },

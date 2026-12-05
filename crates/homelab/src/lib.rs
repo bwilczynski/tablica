@@ -2,8 +2,10 @@
 
 pub mod config;
 pub mod dashboard;
+mod dns;
 pub mod health_view;
 mod measure;
+pub mod pihole;
 #[cfg(test)]
 mod render_tests;
 pub mod synology;
