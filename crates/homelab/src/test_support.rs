@@ -12,6 +12,7 @@ use tablica_weather::{Condition, Daily, HourlyPrecip, PrecipKind, Weather, Weath
 
 use crate::config::{HomelabConfig, SynologyConfig, TwydoConfig, UnifiAuth, UnifiConfig};
 use crate::dashboard::{HomelabCaches, HomelabDashboard};
+use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::twydo::{TaskKind, TaskRow, TwydoSnapshot};
 use crate::unifi::{DevicesState, Level, UnifiSnapshot, WanState, WifiState, WiredState};
@@ -155,6 +156,17 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
     }
 }
 
+/// A Pi-hole that answers, blocks and resolves the home zone.
+pub fn calm_pihole(now: DateTime<Tz>) -> Stamped<PiholeSnapshot> {
+    Stamped {
+        data: PiholeSnapshot {
+            blocking: true,
+            home_zone: Some(true),
+        },
+        fetched_at: now.with_timezone(&Utc),
+    }
+}
+
 /// The mockup's weather on `now`'s day: 4°, cloudy, rain from 15:00, then
 /// rain, sun and snow on the next three days.
 pub fn sample_weather(now: DateTime<Tz>) -> Stamped<Weather> {
@@ -212,6 +224,7 @@ pub fn sample_config() -> HomelabConfig {
             insecure_tls: false,
             auth_version: 6,
         }),
+        pihole: None,
         weather: Some(WeatherConfig {
             latitude: 52.2,
             longitude: 21.0,

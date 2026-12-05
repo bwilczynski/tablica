@@ -1,17 +1,22 @@
 //! The `[homelab]` config section.
 
+use std::net::{IpAddr, SocketAddr};
+
 use serde::Deserialize;
 
 use tablica_core::config::{ConfigError, REDACTED, Secrets};
 use tablica_weather::WeatherConfig;
 
 const SECTION: &str = "homelab";
+const DNS_PORT: u16 = 53;
+const DEFAULT_BLOCKED_NAME: &str = "doubleclick.net";
 
 #[derive(Clone, Debug)]
 pub struct HomelabConfig {
     pub twydo: Option<TwydoConfig>,
     pub unifi: Option<UnifiConfig>,
     pub synology: Option<SynologyConfig>,
+    pub pihole: Option<PiholeConfig>,
     pub weather: Option<WeatherConfig>,
 }
 
@@ -42,6 +47,16 @@ pub struct SynologyConfig {
     pub password: String,
     pub insecure_tls: bool,
     pub auth_version: u32,
+}
+
+/// The Pi-hole checked with DNS lookups; no secret.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PiholeConfig {
+    pub server: SocketAddr,
+    /// Must come back as 0.0.0.0 while blocking is on.
+    pub blocked_name: String,
+    /// A local name Pi-hole should resolve; `None` skips that check.
+    pub home_name: Option<String>,
 }
 
 impl std::fmt::Debug for TwydoConfig {
@@ -96,6 +111,7 @@ struct RawHomelab {
     twydo: Option<RawTwydo>,
     unifi: Option<RawUnifi>,
     synology: Option<RawSynology>,
+    pihole: Option<RawPihole>,
     weather: Option<WeatherConfig>,
 }
 
@@ -132,6 +148,13 @@ struct RawSynology {
     insecure_tls: bool,
     #[serde(default = "default_auth_version")]
     auth_version: u32,
+}
+
+#[derive(Deserialize)]
+struct RawPihole {
+    host: String,
+    blocked_name: Option<String>,
+    home_name: Option<String>,
 }
 
 fn default_site() -> String {
@@ -190,6 +213,34 @@ fn parse_unifi(raw: RawUnifi, secrets: &Secrets) -> Result<UnifiConfig, ConfigEr
     })
 }
 
+fn parse_pihole(raw: RawPihole) -> Result<PiholeConfig, ConfigError> {
+    let server = raw
+        .host
+        .parse::<SocketAddr>()
+        .or_else(|_| {
+            raw.host
+                .parse::<IpAddr>()
+                .map(|ip| SocketAddr::new(ip, DNS_PORT))
+        })
+        .map_err(|_| {
+            invalid("[homelab.pihole] host must be an IP address, optionally with a port")
+        })?;
+    let name = |key: &str, value: String| {
+        crate::dns::encode_name(&value)
+            .map(|_| value)
+            .map_err(|e| invalid(format!("[homelab.pihole] {key}: {e}")))
+    };
+    Ok(PiholeConfig {
+        server,
+        blocked_name: name(
+            "blocked_name",
+            raw.blocked_name
+                .unwrap_or_else(|| DEFAULT_BLOCKED_NAME.to_owned()),
+        )?,
+        home_name: raw.home_name.map(|n| name("home_name", n)).transpose()?,
+    })
+}
+
 /// Parses the optional `[homelab]` section and resolves its secrets. `None` means
 /// nothing is configured and the placeholder stays.
 pub fn parse_config(
@@ -242,13 +293,21 @@ pub fn parse_config(
         })
         .transpose()?;
 
-    if twydo.is_none() && unifi.is_none() && synology.is_none() && raw.weather.is_none() {
+    let pihole = raw.pihole.map(parse_pihole).transpose()?;
+
+    if twydo.is_none()
+        && unifi.is_none()
+        && synology.is_none()
+        && pihole.is_none()
+        && raw.weather.is_none()
+    {
         return Ok(None);
     }
     Ok(Some(HomelabConfig {
         twydo,
         unifi,
         synology,
+        pihole,
         weather: raw.weather,
     }))
 }
@@ -293,6 +352,10 @@ host = "https://nas.example.com:5001"
 username_secret = "nas_user"
 password_secret = "nas_pass"
 
+[homelab.pihole]
+host = "192.0.2.53"
+home_name = "nas.home.example"
+
 [homelab.weather]
 latitude = 52.0
 longitude = 21.0
@@ -332,6 +395,14 @@ longitude = 21.0
         assert_eq!(nas.password, "SECRETNASPASS");
         assert!(!nas.insecure_tls);
         assert_eq!(nas.auth_version, 6);
+        assert_eq!(
+            c.pihole.unwrap(),
+            PiholeConfig {
+                server: "192.0.2.53:53".parse().unwrap(),
+                blocked_name: "doubleclick.net".into(),
+                home_name: Some("nas.home.example".into()),
+            }
+        );
         assert_eq!(
             c.weather.unwrap(),
             WeatherConfig {
@@ -383,6 +454,67 @@ auth_version = 7
                 "{err}"
             );
         }
+    }
+
+    fn pihole(body: &str) -> Result<PiholeConfig, ConfigError> {
+        let s = secrets_dir();
+        parse_str(&format!("[homelab.pihole]\n{body}"), s.path())
+            .map(|c| c.unwrap().pihole.unwrap())
+    }
+
+    fn message(err: ConfigError) -> String {
+        match err {
+            ConfigError::Dashboard { message, .. } => message,
+            other => panic!("{other}"),
+        }
+    }
+
+    #[test]
+    fn pihole_parses_with_defaults() {
+        let p = pihole("host = \"192.0.2.53\"\n").unwrap();
+        assert_eq!(p.server, "192.0.2.53:53".parse().unwrap());
+        assert_eq!(p.blocked_name, "doubleclick.net");
+        assert_eq!(p.home_name, None);
+    }
+
+    #[test]
+    fn pihole_alone_is_configured() {
+        let c = parse_str(
+            "[homelab.pihole]\nhost = \"192.0.2.53\"\n",
+            secrets_dir().path(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(c.pihole.is_some() && c.unifi.is_none() && c.weather.is_none());
+    }
+
+    #[test]
+    fn pihole_host_with_port_and_ipv6() {
+        for (host, want) in [
+            ("192.0.2.53:5353", "192.0.2.53:5353"),
+            ("[2001:db8::53]:53", "[2001:db8::53]:53"),
+            ("2001:db8::53", "[2001:db8::53]:53"),
+        ] {
+            let p = pihole(&format!("host = \"{host}\"\n")).unwrap();
+            assert_eq!(p.server, want.parse().unwrap(), "{host}");
+        }
+    }
+
+    #[test]
+    fn pihole_hostname_is_an_error() {
+        let err = pihole("host = \"pihole.example\"\n").unwrap_err();
+        assert_eq!(
+            message(err),
+            "[homelab.pihole] host must be an IP address, optionally with a port"
+        );
+    }
+
+    #[test]
+    fn pihole_bad_name_is_an_error() {
+        let err = pihole("host = \"192.0.2.53\"\nhome_name = \"a..b\"\n").unwrap_err();
+        assert_eq!(message(err), "[homelab.pihole] home_name: empty label");
+        let err = pihole("host = \"192.0.2.53\"\nblocked_name = \"\"\n").unwrap_err();
+        assert_eq!(message(err), "[homelab.pihole] blocked_name: empty name");
     }
 
     #[test]
