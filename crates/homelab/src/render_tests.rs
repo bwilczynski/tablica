@@ -512,6 +512,7 @@ fn weather_only_view() -> View {
         twydo: None,
         unifi: None,
         synology: None,
+        pihole: None,
         ..sample_config()
     };
     let caches = crate::test_support::sample_caches(SampleState::Calm);
@@ -519,10 +520,114 @@ fn weather_only_view() -> View {
     d.view(sample_now(SampleState::Calm)).unwrap()
 }
 
+/// The calm split view from the sample caches, with UniFi and Pi-hole as given.
+fn calm_split(unifi: &Stamped<crate::unifi::UnifiSnapshot>, pihole_failing: bool) -> HomelabView {
+    let now = sample_now(SampleState::Calm);
+    let (twydo, weather, synology) = (sample_twydo(now), sample_weather(now), calm_synology(now));
+    let pihole = crate::test_support::calm_pihole(now);
+    view::build(
+        now,
+        Some(&sample_config()),
+        ViewInputs {
+            twydo: Some(&twydo),
+            weather: Some(&weather),
+            unifi: SourceInput {
+                data: Some(unifi),
+                failing: false,
+            },
+            synology: SourceInput {
+                data: Some(&synology),
+                failing: false,
+            },
+            pihole: SourceInput {
+                data: Some(&pihole),
+                failing: pihole_failing,
+            },
+        },
+    )
+}
+
+/// Calm, with the most rows the column gets: both quiet rows shown.
+fn calm_full() -> HomelabView {
+    let mut unifi = calm_unifi(sample_now(SampleState::Calm));
+    unifi.data.updates = Some(1);
+    calm_split(&unifi, false)
+}
+
+fn calm_full_view() -> View {
+    as_view(&calm_full())
+}
+
+/// Pi-hole not answering, everything else healthy: one black card and chips.
+fn dns_down_view() -> View {
+    as_view(&calm_split(
+        &calm_unifi(sample_now(SampleState::Calm)),
+        true,
+    ))
+}
+
+#[test]
+fn calm_full_last_row_is_drawn() {
+    let full = calm_full();
+    let right = full.right.as_ref().unwrap();
+    let labels: Vec<&str> = right.rows.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Internet",
+            "Sieć",
+            "DNS",
+            "NAS",
+            "Dysk",
+            "Aktualizacje",
+            "Alarmy"
+        ]
+    );
+    // The column clips what overflows. Blank one row's label and see where
+    // the pixels change: the last row's label must be drawn as tall as the
+    // row above it, below it.
+    let base = pixels(&as_view(&full));
+    let label_band = |row: usize| -> std::ops::Range<u32> {
+        let mut blank = full.clone();
+        blank.right.as_mut().unwrap().rows[row].label = String::new();
+        let px = pixels(&as_view(&blank));
+        let changed: Vec<u32> = (0..480u32)
+            .filter(|y| {
+                (R_LEFT..R_RIGHT)
+                    .any(|x| base[(y * 800 + x) as usize] != px[(y * 800 + x) as usize])
+            })
+            .collect();
+        assert!(!changed.is_empty(), "row {row} label is not drawn");
+        changed[0]..changed[changed.len() - 1] + 1
+    };
+    let (above, last) = (label_band(5), label_band(6));
+    assert!(last.start >= above.end, "{above:?} {last:?}");
+    assert!(
+        last.len() + 1 >= above.len(),
+        "last label clipped: {above:?} {last:?}"
+    );
+    assert!(last.end < 480);
+}
+
+#[test]
+fn dns_down_is_one_error_card() {
+    let v = calm_split(&calm_unifi(sample_now(SampleState::Calm)), true);
+    let right = v.right.unwrap();
+    let headlines: Vec<&str> = right.cards.iter().map(|c| c.headline.as_str()).collect();
+    assert_eq!(headlines, ["DNS nie działa"]);
+    assert!(!right.chips.iter().any(|c| c.text.contains("DNS")));
+}
+
 #[test]
 fn worst_case_fits() {
     let r = renderer(TemplateSource::Embedded);
-    for view in [worst_case_view(), cold_start_view(), weather_only_view()] {
+    for view in [
+        worst_case_view(),
+        cold_start_view(),
+        weather_only_view(),
+        calm_full_view(),
+        dns_down_view(),
+    ] {
         for depth in [BitDepth::Two, BitDepth::One] {
             let png = r.render("homelab", &view, depth).unwrap();
             assert_eq!((dims(&png).0, dims(&png).1), (800, 480));
@@ -562,6 +667,8 @@ fn write_previews() {
         ("long-titles", long_titles_view()),
         ("crowded", crowded_view()),
         ("info-rows", info_rows_view()),
+        ("calm-full", calm_full_view()),
+        ("dns-down", dns_down_view()),
     ];
     for (name, view) in jobs {
         let png = r.render("homelab", &view, BitDepth::Two).unwrap();
@@ -604,6 +711,7 @@ fn homelab_view(twydo: &Stamped<TwydoSnapshot>, full: bool) -> HomelabView {
         crate::config::HomelabConfig {
             unifi: None,
             synology: None,
+            pihole: None,
             weather: None,
             ..sample_config()
         }
