@@ -10,7 +10,9 @@ use tablica_core::dashboard::Dashboard;
 
 use tablica_weather::{Condition, Daily, HourlyPrecip, PrecipKind, Weather, WeatherConfig};
 
-use crate::config::{HomelabConfig, SynologyConfig, TwydoConfig, UnifiAuth, UnifiConfig};
+use crate::config::{
+    HomelabConfig, PiholeConfig, SynologyConfig, TwydoConfig, UnifiAuth, UnifiConfig,
+};
 use crate::dashboard::{HomelabCaches, HomelabDashboard};
 use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
@@ -224,7 +226,11 @@ pub fn sample_config() -> HomelabConfig {
             insecure_tls: false,
             auth_version: 6,
         }),
-        pihole: None,
+        pihole: Some(PiholeConfig {
+            server: "192.0.2.53:53".parse().unwrap(),
+            blocked_name: "doubleclick.net".into(),
+            home_name: Some("nas.home.example".into()),
+        }),
         weather: Some(WeatherConfig {
             latitude: 52.2,
             longitude: 21.0,
@@ -270,12 +276,14 @@ pub fn sample_caches(state: SampleState) -> HomelabCaches {
             put(&caches.twydo, sample_twydo(now));
             put(&caches.unifi, calm_unifi(now));
             put(&caches.synology, calm_synology(now));
+            put(&caches.pihole, calm_pihole(now));
             put(&caches.weather, sample_weather(now));
         }
         SampleState::Problems => {
             put(&caches.twydo, busy_twydo(now));
             put(&caches.unifi, problem_unifi(now));
             put(&caches.synology, problem_synology(now));
+            put(&caches.pihole, calm_pihole(now));
             put(&caches.weather, sample_weather(now));
         }
         SampleState::NoData => {
@@ -286,6 +294,7 @@ pub fn sample_caches(state: SampleState) -> HomelabCaches {
             caches
                 .synology
                 .record_error("connection refused".into(), now.with_timezone(&Utc));
+            put(&caches.pihole, calm_pihole(now));
             put(&caches.weather, sample_weather(now));
         }
         SampleState::MidnightOutage => {
@@ -293,6 +302,7 @@ pub fn sample_caches(state: SampleState) -> HomelabCaches {
             put(&caches.twydo, sample_twydo(sunday));
             put(&caches.unifi, calm_unifi(now));
             put(&caches.synology, calm_synology(now));
+            put(&caches.pihole, calm_pihole(now));
             put(&caches.weather, sample_weather(sunday));
         }
     }

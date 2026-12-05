@@ -525,15 +525,15 @@ mod tests {
         let now = sample_now(SampleState::Calm).with_timezone(&Utc);
         let full = seeded();
         let ids: Vec<_> = full.sources(now).into_iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["twydo", "unifi", "synology", "weather"]);
+        assert_eq!(ids, ["twydo", "unifi", "synology", "pihole", "weather"]);
         assert!(full.sources(now).iter().all(|s| !s.stale && !s.failing));
         let sections = full.diagnostics(now);
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].title, "Sources");
         let labels: Vec<_> = sections[0].rows.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels, ["twydo", "unifi", "synology", "weather"]);
+        assert_eq!(labels, ["twydo", "unifi", "synology", "pihole", "weather"]);
         let health = full.health(now);
-        assert_eq!(health.as_object().unwrap().len(), 4);
+        assert_eq!(health.as_object().unwrap().len(), 5);
         assert_eq!(health["weather"]["stale"], false);
 
         let cfg = HomelabConfig {
@@ -543,17 +543,17 @@ mod tests {
         };
         let partial = HomelabDashboard::seeded(cfg, Warsaw, HomelabCaches::default());
         let ids: Vec<_> = partial.sources(now).into_iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["unifi", "synology"]);
+        assert_eq!(ids, ["unifi", "synology", "pihole"]);
         assert!(partial.sources(now).iter().all(|s| s.stale));
         let labels: Vec<_> = partial.diagnostics(now)[0]
             .rows
             .iter()
             .map(|r| r.label.clone())
             .collect();
-        assert_eq!(labels, ["unifi", "synology"]);
+        assert_eq!(labels, ["unifi", "synology", "pihole"]);
         let health = partial.health(now);
         let keys: Vec<_> = health.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(keys, ["synology", "unifi"]);
+        assert_eq!(keys, ["pihole", "synology", "unifi"]);
         assert!(health["unifi"]["fetched_at"].is_null());
     }
 
@@ -573,8 +573,9 @@ mod tests {
             .unwrap();
         let d = HomelabDashboard::seeded(sample_config(), Warsaw, caches);
         let stale: Vec<_> = d.sources(at).into_iter().map(|s| (s.id, s.stale)).collect();
-        assert_eq!(stale[0], ("twydo".to_owned(), true));
-        assert_eq!(stale[3], ("weather".to_owned(), false));
+        let of = |id: &str| stale.iter().find(|s| s.0 == id).unwrap().1;
+        assert!(of("twydo"));
+        assert!(!of("weather"));
     }
 
     #[tokio::test]

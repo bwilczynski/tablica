@@ -181,7 +181,7 @@ mod tests {
         let right = v.right.unwrap();
         assert!(right.calm);
         assert_eq!(right.forecast.len(), 3);
-        assert_eq!(right.rows.len(), 5);
+        assert_eq!(right.rows.len(), 6);
     }
 
     #[test]
