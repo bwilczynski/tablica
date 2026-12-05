@@ -62,6 +62,11 @@ longitude = 21.0
 # insecure_tls = true
 # auth_version = 6
 #
+# [homelab.pihole]
+# host = "192.0.2.53"              # an IP, not a name; ":port" if not 53
+# blocked_name = "doubleclick.net" # optional; must come back as 0.0.0.0
+# home_name = "nas.home.example"   # optional; a local name Pi-hole should resolve
+#
 # [homelab.weather]
 # latitude = 52.0
 # longitude = 21.0

@@ -136,11 +136,13 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   gateway. Tasks completed today stay on the list, struck through.
 - **Weather:** current conditions in the header, with a three-day forecast while all
   is well (Open-Meteo).
-- **Homelab health:** one row per area (internet, network, NAS containers, disk), from
-  UniFi and a Synology NAS. When something breaks, problem cards take the forecast's
-  place.
+- **Homelab health:** one row per area (internet, network, DNS, NAS containers, disk),
+  from UniFi, Pi-hole and a Synology NAS. When something breaks, problem cards take the
+  forecast's place.
 - **Quiet by design:** a source that cannot be reached keeps its last good data with a
-  "stan na …" note, or shows a grey "brak danych" card on a cold start.
+  "stan na …" note, or shows a grey "brak danych" card on a cold start. Pi-hole is the
+  exception: one that stops answering gets a black "DNS nie działa" card, since no
+  answer is the problem itself.
 
 <p align="center">
   <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black error card for a down internet link, dotted grey warning cards for the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
@@ -159,7 +161,10 @@ What counts as a problem:
 - A WAN that has been down since the gateway booted (`idle`) never gets a card.
 - Backups follow Synology's verdict, so a warning, suspended or failed job gets a card.
 - A source with no data at all gets a grey "brak danych" card, as the homelab itself may
-  be fine.
+  be fine. Pi-hole is the exception (see below).
+- Pi-hole is checked with real DNS lookups sent straight to it, not its API. No answer
+  for `example.com` is an error card; blocking off (the `blocked_name` not coming back
+  as `0.0.0.0`), or the `home_name` not resolving, is a warning.
 
 Configure it with the `[homelab.*]` sections in `config.sample.toml`. Any section can
 be left out and its part of the screen is not drawn; with no `[homelab]` at all, the
