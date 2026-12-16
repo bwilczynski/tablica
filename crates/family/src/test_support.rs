@@ -55,12 +55,21 @@ impl Sample {
 
 #[cfg(test)]
 /// A temp dir holding a copy of `tests/fixtures/cache` (the pre-split cache files).
+/// Copies the cache fixture, stamped as written by this build so it loads
+/// as current rather than outdated.
 pub fn copy_cache_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cache");
     for entry in std::fs::read_dir(src).unwrap() {
         let entry = entry.unwrap();
-        std::fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+        file["version"] = tablica_core::cache::VERSION.into();
+        std::fs::write(
+            dir.path().join(entry.file_name()),
+            serde_json::to_vec(&file).unwrap(),
+        )
+        .unwrap();
     }
     dir
 }

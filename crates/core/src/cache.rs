@@ -15,8 +15,32 @@ pub struct Stamped<T> {
     pub fetched_at: DateTime<Utc>,
 }
 
+/// Version stamped on every cache file this build writes; a file with any
+/// other version loads as outdated.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The cache file as read: `version` is missing in files from before it was added.
+#[derive(Deserialize)]
+struct StoredOwned<T> {
+    data: T,
+    fetched_at: DateTime<Utc>,
+    #[serde(default)]
+    version: Option<String>,
+}
+
+/// The cache file as written.
+#[derive(Serialize)]
+struct StoredRef<'a, T> {
+    data: &'a T,
+    fetched_at: DateTime<Utc>,
+    version: &'a str,
+}
+
 struct Inner<T> {
     stamped: Option<Stamped<T>>,
+    /// The data was loaded from a file another version wrote, and no fetch
+    /// has replaced it yet.
+    outdated: bool,
     error: Option<(DateTime<Utc>, String)>,
 }
 
@@ -43,6 +67,7 @@ impl<T> SourceCache<T> {
             path: None,
             inner: RwLock::new(Inner {
                 stamped: None,
+                outdated: false,
                 error: None,
             }),
         }
@@ -51,9 +76,12 @@ impl<T> SourceCache<T> {
 
 impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
     /// Loads the file if present; a corrupt or unreadable file is logged and ignored.
+    ///
+    /// A file written by another version is loaded but marked outdated: see
+    /// [`Self::is_outdated`].
     pub fn open(path: PathBuf) -> Self {
-        let stamped = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
+        let stored = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<StoredOwned<T>>(&bytes) {
                 Ok(s) => Some(s),
                 Err(e) => {
                     tracing::warn!("ignoring corrupt cache {}: {e}", path.display());
@@ -66,10 +94,23 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
                 None
             }
         };
+        let outdated = stored
+            .as_ref()
+            .is_some_and(|s| s.version.as_deref() != Some(VERSION));
+        if outdated {
+            tracing::info!(
+                "cache {} was written by another version; refetching soon",
+                path.display()
+            );
+        }
         Self {
             path: Some(path),
             inner: RwLock::new(Inner {
-                stamped,
+                stamped: stored.map(|s| Stamped {
+                    data: s.data,
+                    fetched_at: s.fetched_at,
+                }),
+                outdated,
                 error: None,
             }),
         }
@@ -77,6 +118,13 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
 
     pub fn get(&self) -> Option<Stamped<T>> {
         self.read().stamped.clone()
+    }
+
+    /// True while the data came from a file another version wrote (fields it
+    /// lacks sit at their defaults), until the next successful [`Self::put`].
+    /// Pollers should refetch such data right away, however fresh it looks.
+    pub fn is_outdated(&self) -> bool {
+        self.read().outdated
     }
 
     /// Stores the data and writes it atomically (temp file, then rename).
@@ -91,6 +139,7 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
         let result = self.write_file(&stamped);
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         inner.stamped = Some(stamped);
+        inner.outdated = false;
         inner.error = None;
         result
     }
@@ -121,7 +170,12 @@ impl<T: Serialize + DeserializeOwned + Clone> SourceCache<T> {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let bytes = serde_json::to_vec(stamped).map_err(io::Error::other)?;
+        let stored = StoredRef {
+            data: &stamped.data,
+            fetched_at: stamped.fetched_at,
+            version: VERSION,
+        };
+        let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
         let mut tmp = path.clone().into_os_string();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
@@ -176,6 +230,46 @@ mod tests {
         let got = reopened.get().unwrap();
         assert_eq!(got.data, vec!["a".to_string()]);
         assert_eq!(got.fetched_at, t(8));
+    }
+
+    #[test]
+    fn file_from_this_version_is_not_outdated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        SourceCache::<u32>::open(path.clone()).put(1, t(8)).unwrap();
+        assert!(!SourceCache::<u32>::open(path).is_outdated());
+    }
+
+    #[test]
+    fn file_from_another_version_is_loaded_but_outdated_until_put() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, file) in [
+            (
+                "unversioned.json",
+                r#"{"data":1,"fetched_at":"2026-11-25T08:00:00Z"}"#,
+            ),
+            (
+                "older.json",
+                r#"{"data":1,"fetched_at":"2026-11-25T08:00:00Z","version":"0.0.1"}"#,
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, file).unwrap();
+            let cache = SourceCache::<u32>::open(path.clone());
+            assert_eq!(cache.get().unwrap().data, 1, "{name}");
+            assert_eq!(cache.get().unwrap().fetched_at, t(8), "{name}");
+            assert!(cache.is_outdated(), "{name}");
+            cache.put(2, t(9)).unwrap();
+            assert!(!cache.is_outdated(), "{name}");
+            assert!(!SourceCache::<u32>::open(path).is_outdated(), "{name}");
+        }
+    }
+
+    #[test]
+    fn empty_cache_is_not_outdated() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!SourceCache::<u32>::open(dir.path().join("c.json")).is_outdated());
+        assert!(!SourceCache::<u32>::memory().is_outdated());
     }
 
     #[test]
