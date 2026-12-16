@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17](https://github.com/bwilczynski/tablica/compare/v0.1.16...v0.1.17) (2026-12-16)
+
+
+### Fixed
+
+* **core:** refetch caches written by another version ([a266e60](https://github.com/bwilczynski/tablica/commit/a266e60dea8fa42bc030d5ab7d7d7f6a02cef9a3)), closes [#30](https://github.com/bwilczynski/tablica/issues/30)
+* **core:** steadier battery days-left estimate ([c69ecec](https://github.com/bwilczynski/tablica/commit/c69ecec0a910c19ffc7fb5e6a274a85d592d316d)), closes [#44](https://github.com/bwilczynski/tablica/issues/44)
+
 ## [0.1.16](https://github.com/bwilczynski/tablica/compare/v0.1.15...v0.1.16) (2026-12-05)
 
 
