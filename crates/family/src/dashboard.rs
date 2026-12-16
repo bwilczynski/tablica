@@ -137,15 +137,16 @@ impl Dashboard for FamilyDashboard {
         }
 
         let planned = PlannedRuns::new(self.cfg.kids.len());
-        // Kids with nothing cached fetch at startup; reserve those times before any
-        // poller starts so kids with cached data keep their gap from them.
-        let empty: Vec<bool> = self
+        // Kids with nothing cached, or a cache from another version, fetch at
+        // startup; reserve those times before any poller starts so kids with
+        // cached data keep their gap from them.
+        let fetch_now: Vec<bool> = self
             .caches
             .timetables
             .iter()
-            .map(|c| c.get().is_none())
+            .map(|c| c.get().is_none() || c.is_outdated())
             .collect();
-        planned.reserve_startup(Utc::now().with_timezone(&tz), &empty, &mut fresh_rng());
+        planned.reserve_startup(Utc::now().with_timezone(&tz), &fetch_now, &mut fresh_rng());
         for (index, kid) in self.cfg.kids.iter().enumerate() {
             let policy =
                 TimetablePolicy::new(index, self.caches.clone(), planned.clone(), fresh_rng());

@@ -49,13 +49,14 @@ impl PlannedRuns {
         })))
     }
 
-    /// Reserves startup fetches for the kids whose cache is `empty`: the first
-    /// right away, each next one 20–40 s after the previous. Call before any
-    /// policy runs, so kids with cached data keep their gap from these.
-    pub fn reserve_startup(&self, now: DateTime<Tz>, empty: &[bool], rng: &mut StdRng) {
+    /// Reserves startup fetches for the kids flagged in `fetch_now` (nothing
+    /// cached, or a cache from another version): the first right away, each
+    /// next one 20–40 s after the previous. Call before any policy runs, so
+    /// kids with usable cached data keep their gap from these.
+    pub fn reserve_startup(&self, now: DateTime<Tz>, fetch_now: &[bool], rng: &mut StdRng) {
         let mut plans = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = now;
-        for (index, _) in empty.iter().enumerate().filter(|(_, e)| **e) {
+        for (index, _) in fetch_now.iter().enumerate().filter(|(_, e)| **e) {
             if index >= plans.runs.len() {
                 break;
             }
@@ -128,6 +129,8 @@ pub struct TimetablePolicy {
     rng: StdRng,
     retries: u32,
     scheduled: Option<DateTime<Tz>>,
+    /// The first run is a startup fetch that must happen even at night.
+    startup_fetch: bool,
 }
 
 impl TimetablePolicy {
@@ -139,6 +142,7 @@ impl TimetablePolicy {
             rng,
             retries: 0,
             scheduled: None,
+            startup_fetch: false,
         }
     }
 
@@ -180,12 +184,18 @@ impl TimetablePolicy {
 
 impl PollPolicy for TimetablePolicy {
     fn first_run(&mut self, now: DateTime<Tz>) -> DateTime<Tz> {
-        let has_data = self.timetable().is_some();
-        if !has_data {
-            // Nothing to show yet: fetch at the reserved startup time, or now.
+        let usable = self
+            .caches
+            .timetables
+            .get(self.index)
+            .is_some_and(|c| c.get().is_some() && !c.is_outdated());
+        if !usable {
+            // Nothing to show yet, or data another version cached (its new
+            // fields at their defaults): fetch at the reserved startup time, or now.
             let at = self.planned.take_startup(self.index).unwrap_or(now);
             self.planned.record(self.index, at);
             self.scheduled = Some(at);
+            self.startup_fetch = true;
             return at;
         }
         let at = if self.needs_cold_start(now) {
@@ -232,6 +242,11 @@ impl PollPolicy for TimetablePolicy {
     }
 
     fn recheck(&mut self, now: DateTime<Tz>) -> Option<DateTime<Tz>> {
+        // An outdated cache still holds a timetable, but its startup fetch
+        // must not wait for the window, just as an empty cache's does not.
+        if std::mem::take(&mut self.startup_fetch) {
+            return None;
+        }
         let tt = self.timetable()?.data;
         if in_window(now, Some(&tt)) {
             return None;
@@ -386,6 +401,51 @@ mod tests {
             policy(0, &caches, &PlannedRuns::new(2), 1).first_run(now),
             now
         );
+    }
+
+    /// A weekday timetable cached `at` by an older version (no version stamp).
+    fn outdated_caches(dir: &tempfile::TempDir, at: DateTime<Tz>) -> Arc<FamilyCaches> {
+        let file = serde_json::json!({
+            "data": weekdays(),
+            "fetched_at": at.with_timezone(&chrono::Utc),
+        });
+        std::fs::write(
+            dir.path().join("timetable-kid1.json"),
+            serde_json::to_vec(&file).unwrap(),
+        )
+        .unwrap();
+        let caches = Arc::new(FamilyCaches::open(dir.path(), 2));
+        assert!(caches.timetables[0].is_outdated());
+        caches
+    }
+
+    #[test]
+    fn fresh_cache_from_another_version_fetches_at_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by the older version at 07:30, before the field-adding upgrade.
+        let caches = outdated_caches(&dir, local(7, 30));
+        let now = local(8, 51);
+        let planned = PlannedRuns::new(2);
+        planned.reserve_startup(now, &[true, false], &mut StdRng::seed_from_u64(1));
+        let mut p = policy(0, &caches, &planned, 1);
+        assert_eq!(p.first_run(now), now);
+        assert_eq!(p.recheck(now), None);
+    }
+
+    #[test]
+    fn cache_from_another_version_fetches_at_startup_even_at_night() {
+        let dir = tempfile::tempdir().unwrap();
+        let caches = outdated_caches(&dir, local(1, 0));
+        let now = local(3, 0);
+        let planned = PlannedRuns::new(2);
+        planned.reserve_startup(now, &[true, false], &mut StdRng::seed_from_u64(1));
+        let mut p = policy(0, &caches, &planned, 1);
+        assert_eq!(p.first_run(now), now);
+        // The window check before the run lets the startup fetch through once...
+        assert_eq!(p.recheck(now), None);
+        // ...and keeps later night runs for the morning.
+        let later = p.recheck(now).expect("night run postponed");
+        assert!(later >= local(6, 0), "{later}");
     }
 
     #[test]
