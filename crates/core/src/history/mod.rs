@@ -96,7 +96,7 @@ pub struct DeviceLog {
 pub struct DeviceHistory {
     /// Newest with `at <= at`, any age.
     pub latest: Option<Reading>,
-    /// `at` in `(at - 7d, at]`, oldest first (trend data).
+    /// `at` in `(at - battery::TREND, at]`, oldest first (trend data).
     pub readings: Vec<Reading>,
     /// Newest with `reset_reason` not `ESP_RST_DEEPSLEEP`, `at <= at`.
     pub last_problem: Option<Reading>,
@@ -796,29 +796,36 @@ mod tests {
         let h = open_at(dir.path(), at);
         let brownout = Reading {
             reset_reason: Some("ESP_RST_BROWNOUT".into()),
-            ..reading(at - TimeDelta::days(30))
+            ..reading(at - TimeDelta::days(40))
         };
         let deepsleep = |when| Reading {
             reset_reason: Some("ESP_RST_DEEPSLEEP".into()),
             ..reading(when)
         };
         h.record_reading(brownout.clone());
-        h.record_reading(deepsleep(at - TimeDelta::days(8)));
+        h.record_reading(deepsleep(at - TimeDelta::days(31)));
+        h.record_reading(deepsleep(at - TimeDelta::days(20)));
         h.record_reading(deepsleep(at - TimeDelta::days(1)));
         h.record_reading(deepsleep(at + TimeDelta::hours(1)));
         h.flush();
 
         let snap = h.snapshot(MAC, at).unwrap();
-        assert_eq!(snap.readings, vec![deepsleep(at - TimeDelta::days(1))]);
+        assert_eq!(
+            snap.readings,
+            vec![
+                deepsleep(at - TimeDelta::days(20)),
+                deepsleep(at - TimeDelta::days(1))
+            ]
+        );
         assert_eq!(snap.latest, Some(deepsleep(at - TimeDelta::days(1))));
         assert_eq!(snap.last_problem, Some(brownout));
     }
 
     #[test]
-    fn offline_for_eight_days() {
+    fn offline_past_the_trend_window() {
         let dir = tempfile::tempdir().unwrap();
         let h = open_at(dir.path(), now());
-        let old = reading(now() - TimeDelta::days(8));
+        let old = reading(now() - TimeDelta::days(31));
         h.record_reading(old.clone());
         h.flush();
         let snap = h.snapshot(MAC, now()).unwrap();
@@ -1203,8 +1210,11 @@ mod tests {
     fn metrics_seed_reads_last_known_fields() {
         let dir = tempfile::tempdir().unwrap();
         let h = open_at(dir.path(), now());
+        let t0 = now() - TimeDelta::days(20);
         let t1 = now() - TimeDelta::hours(2);
         let t2 = now() - TimeDelta::hours(1);
+        h.record_reading(seed_reading(now() - TimeDelta::days(31), 4.1));
+        h.record_reading(seed_reading(t0, 4.05));
         h.record_reading(Reading {
             battery_v: Some(4.0),
             wake_ms: Some(5000),
@@ -1228,7 +1238,7 @@ mod tests {
         assert_eq!(s.last_image.as_ref().unwrap().at, t1);
         assert_eq!(s.last_reply.as_ref().unwrap().at, t1);
         assert_eq!(s.last_reset.as_ref().unwrap().at, t1);
-        assert_eq!(s.battery, vec![(t1, 4.0), (t2, 3.9)]);
+        assert_eq!(s.battery, vec![(t0, 4.05), (t1, 4.0), (t2, 3.9)]);
     }
 
     #[test]
@@ -1290,14 +1300,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let base = now() - TimeDelta::days(1);
         let mut store = Store::open(dir.path(), now()).unwrap();
-        for n in 0..3_000 {
-            store
-                .insert_reading(&seed_reading(base + TimeDelta::seconds(n), 4.0))
-                .unwrap();
-        }
-        // Duplicates the 10th-newest second (n = 2990), written later.
+        let total = MAX_SAMPLES as i64 + 500;
+        let rows: Vec<_> = (0..total)
+            .map(|n| (base + TimeDelta::seconds(n), 4.0))
+            .collect();
+        store.insert_battery_bulk(MAC, &rows);
+        // Duplicates the 10th-newest second, written later.
         store
-            .insert_reading(&seed_reading(base + TimeDelta::seconds(2_990), 3.3))
+            .insert_reading(&seed_reading(base + TimeDelta::seconds(total - 10), 3.3))
             .unwrap();
         drop(store);
         let h = open_at(dir.path(), now());
@@ -1306,10 +1316,10 @@ mod tests {
         assert_eq!(b.len(), MAX_SAMPLES);
         assert!(b.windows(2).all(|w| w[0].0 < w[1].0));
         assert_eq!(b[0].0, base + TimeDelta::seconds(500));
-        assert_eq!(b.last().unwrap().0, base + TimeDelta::seconds(2_999));
+        assert_eq!(b.last().unwrap().0, base + TimeDelta::seconds(total - 1));
         let dup = b
             .iter()
-            .find(|x| x.0 == base + TimeDelta::seconds(2_990))
+            .find(|x| x.0 == base + TimeDelta::seconds(total - 10))
             .unwrap();
         assert_eq!(dup.1, 3.3);
         assert_eq!(b.iter().filter(|x| x.1 == 3.3).count(), 1);

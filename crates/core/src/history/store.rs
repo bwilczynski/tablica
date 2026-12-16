@@ -10,6 +10,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 use tracing::{debug, warn};
 
+use crate::diagnostics::battery;
 use crate::metrics::MetricsSeed;
 use crate::metrics::devices::MAX_SAMPLES;
 
@@ -84,6 +85,23 @@ impl Store {
 
     /// Inserts `r`, then drops that device's readings past the per-device cap,
     /// in one transaction.
+    /// Test hook: inserts battery readings in one transaction, skipping the
+    /// per-insert pruning that makes thousands of `insert_reading` calls slow.
+    #[cfg(test)]
+    pub(crate) fn insert_battery_bulk(&mut self, device: &str, rows: &[(DateTime<Utc>, f64)]) {
+        let tx = self.conn.transaction().unwrap();
+        {
+            let mut stmt = tx
+                .prepare("INSERT INTO readings (device, at, battery_v) VALUES (?1, ?2, ?3)")
+                .unwrap();
+            for (at, v) in rows {
+                stmt.execute(rusqlite::params![device, at.timestamp(), v])
+                    .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+
     pub(crate) fn insert_reading(&mut self, r: &Reading) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
@@ -355,7 +373,7 @@ fn log_row(r: &Row) -> rusqlite::Result<DeviceLog> {
 /// seconds, so a row from a previous process in the same second as `t0` is
 /// deliberately skipped; every live check-in has `at >= t0` and never appears
 /// here. The battery window holds the newest `MAX_SAMPLES` distinct seconds of
-/// the 7 days before the cutoff (the last-written row of a second wins),
+/// the `battery::TREND` before the cutoff (the last-written row of a second wins),
 /// ascending.
 pub(crate) fn metrics_seed(
     data_dir: &Path,
@@ -375,7 +393,7 @@ pub(crate) fn metrics_seed(
     conn.progress_handler(1_000, Some(move || Instant::now() >= deadline))?;
 
     let cutoff = t0.timestamp();
-    let since = cutoff - TimeDelta::days(7).num_seconds();
+    let since = cutoff - battery::TREND.num_seconds();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let newest = |device: &str, cond: &str| -> rusqlite::Result<Option<Reading>> {
         tx.query_row(
@@ -403,7 +421,7 @@ pub(crate) fn metrics_seed(
         };
         let mut stmt = tx.prepare_cached(
             "SELECT at, battery_v FROM readings WHERE device = ?1 AND at > ?2 AND at < ?3 \
-             AND battery_v IS NOT NULL AND battery_v <> 0 ORDER BY at DESC, id DESC",
+             AND battery_v IS NOT NULL ORDER BY at DESC, id DESC",
         )?;
         let mut rows = stmt.query(rusqlite::params![mac, since, cutoff])?;
         let mut last_at = None;
@@ -445,7 +463,7 @@ pub(crate) fn snapshot(
     conn.progress_handler(1_000, Some(move || Instant::now() >= deadline))?;
 
     let at_secs = at.timestamp();
-    let since = (at - TimeDelta::days(7)).timestamp();
+    let since = (at - battery::TREND).timestamp();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let latest = tx
         .query_row(

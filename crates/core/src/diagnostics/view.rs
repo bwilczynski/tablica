@@ -131,9 +131,10 @@ fn diag_view_with_reading(input: DiagInput<'_>, live: Option<&Reading>) -> DiagV
 
     DiagView {
         device: device.name.clone(),
-        power: power_view(battery::power(
+        power: power_view(battery::power_at(
             battery::latest_from(latest),
             &battery::samples_from(&history.readings),
+            at,
         )),
         wifi: latest.and_then(wifi_view),
         wake: wake_view(derive::wake(latest, &history.readings, at)),
