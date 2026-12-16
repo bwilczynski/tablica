@@ -4,6 +4,24 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::history::Reading;
 
+/// Battery data older than this does not count: an offline device reports none.
+pub const RECENT: Duration = Duration::days(7);
+/// How far back the trend reaches. A drain of under 1 %/day needs weeks before
+/// it outweighs the steps the voltage arrives in and the flat stretches of the
+/// discharge curve.
+pub const TREND: Duration = Duration::days(30);
+/// The smallest drop, in percent, that gives a days-left estimate, both fitted
+/// and measured; less is within a few voltage steps of noise.
+const MIN_DROP: f64 = 5.0;
+/// Slack for float error when comparing a drop with `MIN_DROP`.
+const EPSILON: f64 = 1e-9;
+/// A silence longer than this starts the data afresh: the battery may have been
+/// swapped or charged while the device was off. The server never schedules a
+/// sleep this long (overnight is under a day, the low-battery screen 12 h)
+/// unless `refresh_minutes` is set to about 2,880 or more, which leaves the
+/// estimate collecting.
+const GAP: Duration = Duration::hours(48);
+
 const CURVE: [(f64, f64); 11] = [
     (3.30, 0.0),
     (3.50, 5.0),
@@ -67,11 +85,11 @@ fn median(mut values: Vec<f64>) -> f64 {
 /// The latest check-in: its time and the voltage as sent.
 pub type LatestBattery = (DateTime<Utc>, Option<f64>);
 
-/// Non-zero voltage samples of `readings`, in input order.
+/// Voltage samples of `readings`, in input order. Zero means no battery.
 pub fn samples_from(readings: &[Reading]) -> Vec<(DateTime<Utc>, f64)> {
     readings
         .iter()
-        .filter_map(|r| r.battery_v.filter(|v| *v != 0.0).map(|v| (r.at, v)))
+        .filter_map(|r| r.battery_v.map(|v| (r.at, v)))
         .collect()
 }
 
@@ -79,23 +97,66 @@ pub fn latest_from(r: Option<&Reading>) -> Option<LatestBattery> {
     r.map(|r| (r.at, r.battery_v))
 }
 
-/// Battery state from the latest check-in and the recent samples (non-zero
-/// volts, sorted by time).
+/// Battery state as of `now`: the trend from samples within `TREND`, but
+/// `NoData` unless a check-in within `RECENT` carried a voltage.
+pub fn power_at(
+    latest: Option<LatestBattery>,
+    samples: &[(DateTime<Utc>, f64)],
+    now: DateTime<Utc>,
+) -> Power {
+    let within = |at: DateTime<Utc>, d: Duration| at > now - d && at <= now;
+    let latest = latest.filter(|l| within(l.0, RECENT));
+    let samples: Vec<_> = samples
+        .iter()
+        .filter(|s| within(s.0, TREND))
+        .copied()
+        .collect();
+    let zero = latest.is_some_and(|(_, v)| v == Some(0.0));
+    let recent =
+        latest.is_some_and(|(_, v)| v.is_some()) || samples.iter().any(|s| within(s.0, RECENT));
+    if !zero && !recent {
+        return Power::NoData;
+    }
+    power(latest, &samples)
+}
+
+/// Battery state from the latest check-in and the samples (volts, zero for no
+/// battery; sorted by time), with no regard to their age. Only the readings
+/// after the last zero and the last long silence count.
 pub fn power(latest: Option<LatestBattery>, samples: &[(DateTime<Utc>, f64)]) -> Power {
     if latest.is_some_and(|(_, v)| v == Some(0.0)) {
         return Power::NoBattery;
     }
     let mut samples = samples.to_vec();
-    if let Some((at, v)) = latest
-        && let Some(v) = v.filter(|v| *v != 0.0)
+    if let Some((at, Some(v))) = latest
         && !samples.iter().any(|x| x.0 == at)
     {
         samples.push((at, v));
     }
     samples.sort_by_key(|s| s.0);
+    // One sample per time, the last written, as the startup seed keeps them:
+    // a retried check-in must not count as a zero-length interval.
+    samples.reverse();
+    samples.dedup_by_key(|s| s.0);
+    samples.reverse();
+    if samples.last().is_some_and(|s| s.1 == 0.0) {
+        // Missing voltages since do not say a battery is back.
+        return Power::NoBattery;
+    }
+    // A zero reading means the battery was out; the one after may be another.
+    let samples = match samples.iter().rposition(|s| s.1 == 0.0) {
+        Some(i) => &samples[i + 1..],
+        None => &samples[..],
+    };
     if samples.is_empty() {
         return Power::NoData;
     }
+
+    let after_gap = (1..samples.len())
+        .rev()
+        .find(|&i| samples[i].0 - samples[i - 1].0 > GAP)
+        .unwrap_or(0);
+    let samples = &samples[after_gap..];
 
     let tail = &samples[samples.len().saturating_sub(4)..];
     let volts = median(tail.iter().map(|s| s.1).collect());
@@ -138,7 +199,10 @@ pub fn power(latest: Option<LatestBattery>, samples: &[(DateTime<Utc>, f64)]) ->
             .map(|(x, p)| (x - mean_x) * (p.1 - mean_y))
             .sum();
         let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
-        if slope >= 0.0 {
+        let days = span.num_milliseconds() as f64 / day;
+        let start_pct = median(window.iter().take(4).map(|p| p.1).collect());
+        let too_small = |drop: f64| drop < MIN_DROP - EPSILON;
+        if slope >= 0.0 || too_small(-slope * days) || too_small(start_pct - current) {
             collecting
         } else {
             Estimate::DaysLeft(current / -slope)
@@ -277,6 +341,215 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn days_left(r: &[Reading]) -> f64 {
+        match power(latest_from(r.last()), &samples_from(r)) {
+            Power::Battery {
+                estimate: Estimate::DaysLeft(d),
+                ..
+            } => d,
+            p => panic!("{p:?}"),
+        }
+    }
+
+    /// Hourly readings over `days`, the volts from `f(day)` cut to 0.01 V steps.
+    fn quantized(days: i64, f: impl Fn(f64) -> f64) -> Vec<Reading> {
+        series(days * 24, |h| (f(h as f64 / 24.0) * 100.0).round() / 100.0)
+    }
+
+    #[test]
+    fn back_from_offline_reports_the_new_voltage() {
+        let r = vec![
+            reading(10 * 24 + 3, Some(4.00)),
+            reading(10 * 24 + 2, Some(4.00)),
+            reading(10 * 24 + 1, Some(4.00)),
+            reading(0, Some(3.80)),
+        ];
+        match power(latest_from(r.last()), &samples_from(&r)) {
+            Power::Battery { volts, .. } => assert!((volts - 3.80).abs() < 1e-9),
+            p => panic!("{p:?}"),
+        }
+    }
+
+    #[test]
+    fn gap_restarts_the_window() {
+        // Ten days off, back with a lower (swapped) battery: no trend yet.
+        let mut r = series(96, |h| 4.00 - 0.01 * h as f64 / 96.0);
+        for x in &mut r {
+            x.at -= Duration::days(10);
+        }
+        r.extend((0..=3).rev().map(|h| reading(h, Some(3.80))));
+        assert!(matches!(
+            power(latest_from(r.last()), &samples_from(&r)),
+            Power::Battery {
+                estimate: Estimate::Collecting { hours: 3 },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn step_under_the_minimum_drop_is_collecting() {
+        // 3.93 V for half of 28 days, then 3.90 V: a 4.5 % drop, which the
+        // fitted line stretches to about 6.75 %.
+        let r = series(28 * 24, |h| if h < 14 * 24 { 3.93 } else { 3.90 });
+        assert!(matches!(
+            power(latest_from(r.last()), &samples_from(&r)),
+            Power::Battery {
+                estimate: Estimate::Collecting { .. },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn sparse_history_with_outages_restarts_at_the_last() {
+        // Two readings, or a few between outages: the swap after the last
+        // outage starts afresh whatever came before.
+        for hours in [vec![10 * 24], vec![20 * 24, 19 * 24, 10 * 24]] {
+            let mut r: Vec<Reading> = hours.iter().map(|&h| reading(h, Some(4.00))).collect();
+            r.push(reading(0, Some(3.80)));
+            assert_eq!(
+                power(latest_from(r.last()), &samples_from(&r)),
+                Power::Battery {
+                    volts: 3.80,
+                    percent: 50.0,
+                    estimate: Estimate::Collecting { hours: 0 },
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn exactly_the_minimum_drop_gives_days_left() {
+        // 4.12 → 4.07 V is 5 % on the curve, give or take float error.
+        let r = series(28 * 24, |h| if h < 14 * 24 { 4.12 } else { 4.07 });
+        assert!(days_left(&r) > 0.0);
+    }
+
+    #[test]
+    fn retried_check_ins_are_one_sample() {
+        let r: Vec<Reading> = series(96, |h| 4.00 - 0.20 * h as f64 / 96.0)
+            .into_iter()
+            .flat_map(|x| [x.clone(), x])
+            .collect();
+        assert!((days_left(&r) - 6.7).abs() < 0.5);
+    }
+
+    #[test]
+    fn zero_reading_restarts_the_window() {
+        // Battery out (0 V) 6.5 days ago, a different one in since.
+        let mut r = series(8 * 24, |h| 4.00 - 0.01 * h as f64 / 24.0);
+        for x in &mut r[..36] {
+            x.battery_v = Some(4.00);
+        }
+        r[36].battery_v = Some(0.0);
+        for x in &mut r[37..] {
+            x.battery_v = Some(3.80);
+        }
+        assert!(matches!(
+            power(latest_from(r.last()), &samples_from(&r)),
+            Power::Battery {
+                estimate: Estimate::Collecting { .. },
+                ..
+            }
+        ));
+
+        // The battery is out until a voltage says otherwise.
+        let r = vec![reading(2, Some(3.9)), reading(1, Some(0.0))];
+        let latest = reading(0, None);
+        assert_eq!(
+            power(latest_from(Some(&latest)), &samples_from(&r)),
+            Power::NoBattery
+        );
+    }
+
+    #[test]
+    fn spike_is_smoothed_for_infrequent_check_ins() {
+        let r = vec![
+            reading(36 * 3, Some(3.90)),
+            reading(36 * 2, Some(3.90)),
+            reading(36, Some(3.90)),
+            reading(0, Some(3.50)),
+        ];
+        match power(latest_from(r.last()), &samples_from(&r)) {
+            Power::Battery { volts, .. } => assert!((volts - 3.90).abs() < 1e-9),
+            p => panic!("{p:?}"),
+        }
+    }
+
+    #[test]
+    fn small_drop_is_collecting() {
+        // Three days down one 0.01 V step: 1.5 %, under `MIN_DROP`.
+        let r = quantized(3, |d| if d < 1.5 { 3.91 } else { 3.90 });
+        assert!(matches!(
+            power(latest_from(r.last()), &samples_from(&r)),
+            Power::Battery {
+                estimate: Estimate::Collecting { hours: 72 },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn fast_start_then_flat_uses_the_whole_discharge() {
+        // Issue #44's family device: 4.00 → 3.92 V in the first week, flat for
+        // five days, then 3.92 → 3.90 V. Over all 17 days that is 15 % at about
+        // 0.9 %/day, so ~74 days from 65 %; its last week alone gave 42–364.
+        let r = quantized(17, |d| {
+            if d < 7.0 {
+                4.00 - 0.08 * d / 7.0
+            } else if d < 12.0 {
+                3.92
+            } else {
+                3.92 - 0.02 * (d - 12.0) / 5.0
+            }
+        });
+        let d = days_left(&r);
+        assert!((55.0..95.0).contains(&d), "{d}");
+    }
+
+    #[test]
+    fn power_at_trend_and_recency() {
+        let r = series(96, |h| 4.00 - 0.20 * h as f64 / 96.0);
+        let s = samples_from(&r);
+        let latest = latest_from(r.last());
+        assert_eq!(power_at(latest, &s, now()), power(latest, &s));
+
+        // Offline past `RECENT`: no data, though the samples are in `TREND`.
+        let later = now() + RECENT + Duration::seconds(1);
+        assert_eq!(power_at(latest, &s, later), Power::NoData);
+        assert!(matches!(
+            power_at(latest, &s, now() + RECENT - Duration::seconds(1)),
+            Power::Battery { .. }
+        ));
+
+        // A check-in without a voltage brings no data of its own: samples
+        // within `RECENT` of it are still used, older ones are not.
+        let at = now() + Duration::days(8);
+        assert_eq!(power_at(Some((at, None)), &s, at), Power::NoData);
+        let near = now() + Duration::days(2);
+        assert!(matches!(
+            power_at(Some((near, None)), &s, near),
+            Power::Battery { .. }
+        ));
+        assert_eq!(
+            power_at(Some((near, Some(0.0))), &s, near),
+            Power::NoBattery
+        );
+
+        // Samples at or before `now - TREND`, or after `now`, are left out.
+        let edge = vec![
+            (now() - TREND, 3.0),
+            (now() - TREND + Duration::seconds(1), 4.0),
+            (now(), 4.0),
+            (now() + Duration::seconds(1), 3.0),
+        ];
+        match power_at(None, &edge, now()) {
+            Power::Battery { volts, .. } => assert!((volts - 4.0).abs() < 1e-9),
+            p => panic!("{p:?}"),
+        }
     }
 
     #[test]

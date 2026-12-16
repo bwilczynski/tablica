@@ -4,14 +4,15 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 
 use super::labels;
 use crate::diagnostics::battery::{self, LatestBattery, Power};
 use crate::history::Reading;
 
-/// The most battery samples kept per device.
-pub const MAX_SAMPLES: usize = 2_500;
+/// The most battery samples kept per device: `battery::TREND` of check-ins
+/// every five minutes, with room to spare.
+pub const MAX_SAMPLES: usize = 10_000;
 
 type Sample = (DateTime<Utc>, f64);
 
@@ -36,7 +37,8 @@ pub struct MetricsSeed {
     pub last_image: Option<Reading>,
     pub last_reply: Option<Reading>,
     pub last_reset: Option<Reading>,
-    /// Non-zero volts in the 7-day window: sorted, unique, at most `MAX_SAMPLES`.
+    /// Volts (zero for no battery) within `battery::TREND`: sorted, unique, at
+    /// most `MAX_SAMPLES`.
     pub battery: Vec<Sample>,
 }
 
@@ -115,7 +117,7 @@ impl DeviceStore {
         apply_image(st, r);
         apply_reply(st, r);
         apply_reset(st, r);
-        if let Some(v) = r.battery_v.filter(|v| *v != 0.0)
+        if let Some(v) = r.battery_v
             && let Err(i) = st.samples.binary_search_by_key(&r.at, |s| s.0)
         {
             st.samples.insert(i, (r.at, v));
@@ -180,29 +182,16 @@ impl DeviceStore {
     }
 }
 
-fn in_window(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    at > now - Duration::days(7) && at <= now
-}
-
-/// Samples within `(now - 7d, now]`.
-pub fn window(samples: &VecDeque<Sample>, now: DateTime<Utc>) -> Vec<Sample> {
-    samples
-        .iter()
-        .filter(|s| in_window(s.0, now))
-        .copied()
-        .collect()
-}
-
-/// Battery power from the state, ignoring anything older than 7 days.
+/// Battery power from the state as of `now`; see `battery::power_at`.
 pub fn battery_at(state: &DeviceState, now: DateTime<Utc>) -> Power {
-    let latest = state.latest_battery.filter(|l| in_window(l.0, now));
-    battery::power(latest, &window(&state.samples, now))
+    let samples: Vec<Sample> = state.samples.iter().copied().collect();
+    battery::power_at(state.latest_battery, &samples, now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{Duration, TimeZone};
 
     fn t(n: i64) -> DateTime<Utc> {
         Utc.timestamp_opt(1_800_000_000 + n * 60, 0).unwrap()
@@ -322,7 +311,8 @@ mod tests {
     #[test]
     fn samples_capped_and_sorted() {
         let s = DeviceStore::default();
-        for n in (0..2_600).rev() {
+        let total = MAX_SAMPLES as i64 + 100;
+        for n in (0..total).rev() {
             s.record(
                 "a",
                 &Reading {
@@ -334,7 +324,7 @@ mod tests {
         let st = s.get("a").unwrap();
         assert_eq!(st.samples.len(), MAX_SAMPLES);
         assert_eq!(st.samples.front().unwrap().0, t(100));
-        assert_eq!(st.samples.back().unwrap().0, t(2_599));
+        assert_eq!(st.samples.back().unwrap().0, t(total - 1));
         assert!(
             st.samples
                 .iter()
@@ -590,15 +580,29 @@ mod tests {
     }
 
     #[test]
-    fn window_boundaries() {
+    fn trend_reaches_past_the_recent_window() {
+        // 20 days of steady drain: 4.00 → 3.80 V, 80 → 50 %, 1.5 %/day.
         let now = t(100_000);
-        let samples = VecDeque::from([
-            (now - Duration::days(7), 3.0),
-            (now - Duration::days(7) + Duration::seconds(1), 3.1),
-            (now, 3.2),
-            (now + Duration::seconds(1), 3.3),
-        ]);
-        let w = window(&samples, now);
-        assert_eq!(w.iter().map(|x| x.1).collect::<Vec<_>>(), vec![3.1, 3.2]);
+        let samples: VecDeque<Sample> = (0..=20 * 24)
+            .rev()
+            .map(|h| {
+                (
+                    now - Duration::hours(h),
+                    3.80 + 0.20 * h as f64 / (20.0 * 24.0),
+                )
+            })
+            .collect();
+        let st = DeviceState {
+            latest_battery: Some((now, Some(3.80))),
+            samples,
+            ..Default::default()
+        };
+        match battery_at(&st, now) {
+            Power::Battery {
+                estimate: battery::Estimate::DaysLeft(d),
+                ..
+            } => assert!((d - 50.0 / 1.5).abs() < 0.5, "{d}"),
+            p => panic!("{p:?}"),
+        }
     }
 }
