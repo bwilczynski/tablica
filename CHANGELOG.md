@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/bwilczynski/tablica/compare/v0.1.17...v0.2.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **homelab:** tablica now needs Twydo 0.8 (protocol 6) in both the daemon and the gateway; upgrade Twydo and tablica together.
+
+### Added
+
+* **homelab:** speak Twydo protocol 6 (Twydo 0.8) ([#48](https://github.com/bwilczynski/tablica/issues/48)) ([eba5b06](https://github.com/bwilczynski/tablica/commit/eba5b0647daa6886adbd8799fe415ed6c6885e82))
+
 ## [0.1.17](https://github.com/bwilczynski/tablica/compare/v0.1.16...v0.1.17) (2026-12-16)
 
 
