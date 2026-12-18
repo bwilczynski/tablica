@@ -74,8 +74,6 @@ impl ViewsGetResult {
 pub(crate) struct ViewSection {
     /// Open set, so a string.
     pub group: String,
-    #[serde(default)]
-    pub date: Option<NaiveDate>,
     pub rows: Vec<ViewRow>,
 }
 
@@ -92,6 +90,8 @@ pub(crate) struct ViewRow {
     /// Absent or null for a task without subtasks.
     #[serde(default)]
     pub subtasks: Option<SubtaskCount>,
+    #[serde(default)]
+    pub repeats: bool,
     /// Only protocol 5 rows carry a kind: its presence marks a Twydo older than 0.8.
     #[serde(default)]
     pub kind: Option<serde::de::IgnoredAny>,
@@ -137,16 +137,18 @@ pub struct TaskRow {
     pub completed: bool,
     #[serde(default)]
     pub due_date: Option<NaiveDate>,
+    /// Absent from snapshots cached by older versions.
+    #[serde(default)]
+    pub repeats: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TwydoSnapshot {
     pub today: NaiveDate,
     pub overdue: Vec<TaskRow>,
-    /// Today, tomorrow, the day after (open rows only).
+    /// Today, tomorrow, the day after.
     pub days: [Vec<TaskRow>; 3],
-    pub completed_today: Vec<TaskRow>,
-    /// Rows of `next7_days`, `next2_weeks`, `next30_days` and `future`, in received order.
+    /// Rows of `next7_days`: due from the fourth day to the seventh, in received order.
     pub upcoming: Vec<TaskRow>,
     /// `Some(headline or "")` when sync needs attention.
     pub sync_attention: Option<String>,
@@ -154,11 +156,11 @@ pub struct TwydoSnapshot {
 
 const DAY_GROUPS: [&str; 3] = ["today", "tomorrow", "day_after_tomorrow"];
 
-/// Top-level rows of the sections accepted by `keep`, skipping uids already `seen`.
+/// Open top-level rows of the sections accepted by `keep`, skipping uids
+/// already `seen`.
 fn collect(
     sections: &[ViewSection],
     seen: &mut HashSet<String>,
-    open_only: bool,
     keep: impl Fn(&ViewSection) -> bool,
 ) -> Vec<TaskRow> {
     let mut out = Vec::new();
@@ -166,7 +168,7 @@ fn collect(
         .iter()
         .filter(|s| keep(s))
         .flat_map(|s| &s.rows)
-        .filter(|r| r.depth == 0 && !(open_only && r.completed))
+        .filter(|r| r.depth == 0 && !r.completed)
     {
         if seen.insert(row.uid.clone()) {
             out.push(TaskRow {
@@ -176,28 +178,24 @@ fn collect(
                 due: row.due.clone(),
                 completed: row.completed,
                 due_date: row.due_date,
+                repeats: row.repeats,
             });
         }
     }
     out
 }
 
-const UPCOMING_GROUPS: [&str; 4] = ["next7_days", "next2_weeks", "next30_days", "future"];
-
-/// Map the sections of one `dashboard` view to a snapshot.
+/// Map the sections of the Next 7 Days view to a snapshot: its groups are
+/// `overdue`, `today`, `tomorrow`, `day_after_tomorrow` and `next7_days`, open
+/// tasks only, each task in the group of its due date.
 pub(crate) fn assemble(view: ViewsGetResult) -> TwydoSnapshot {
     let today = view.today();
 
-    // Precedence completed > overdue > day section > upcoming: collect in that order.
+    // A task shows once, in its first group; the view never repeats one.
     let mut seen = HashSet::new();
-    let completed_today = collect(&view.sections, &mut seen, false, |s| {
-        s.group == "completed" && s.date == Some(today)
-    });
-    let overdue = collect(&view.sections, &mut seen, true, |s| s.group == "overdue");
-    let days = DAY_GROUPS.map(|g| collect(&view.sections, &mut seen, true, |s| s.group == g));
-    let upcoming = collect(&view.sections, &mut seen, true, |s| {
-        UPCOMING_GROUPS.contains(&s.group.as_str())
-    });
+    let overdue = collect(&view.sections, &mut seen, |s| s.group == "overdue");
+    let days = DAY_GROUPS.map(|g| collect(&view.sections, &mut seen, |s| s.group == g));
+    let upcoming = collect(&view.sections, &mut seen, |s| s.group == "next7_days");
 
     let sync_attention = view
         .sync
@@ -209,7 +207,6 @@ pub(crate) fn assemble(view: ViewsGetResult) -> TwydoSnapshot {
         today,
         overdue,
         days,
-        completed_today,
         upcoming,
         sync_attention,
     }
@@ -232,14 +229,14 @@ mod tests {
             completed: false,
             due_date: None,
             subtasks: None,
+            repeats: false,
             kind: None,
         }
     }
 
-    fn section(group: &str, date: Option<&str>, rows: Vec<ViewRow>) -> ViewSection {
+    fn section(group: &str, rows: Vec<ViewRow>) -> ViewSection {
         ViewSection {
             group: group.into(),
-            date: date.map(d),
             rows,
         }
     }
@@ -259,50 +256,71 @@ mod tests {
 
     #[test]
     fn assemble_maps_sections_to_fields() {
-        let mut far = row("u3", 0);
-        far.due_date = Some(d("2027-01-15"));
         let mut near = row("u1", 0);
         near.due_date = Some(d("2026-12-03"));
+        let mut later = row("u2", 0);
+        later.due_date = Some(d("2026-12-05"));
         let snap = assemble(view(vec![
-            section("overdue", None, vec![row("o", 0)]),
-            section("today", Some("2026-11-29"), vec![row("a", 0)]),
-            section("completed", Some("2026-11-29"), vec![row("c", 0)]),
-            section("tomorrow", Some("2026-11-30"), vec![row("b", 0)]),
-            section("day_after_tomorrow", Some("2026-12-01"), vec![row("e", 0)]),
-            section("next7_days", None, vec![near]),
-            section("next2_weeks", None, vec![row("u2", 0)]),
-            section("next30_days", None, vec![]),
-            section("future", None, vec![far]),
-            section("later", None, vec![row("z", 0)]),
+            section("overdue", vec![row("o", 0)]),
+            section("today", vec![row("a", 0)]),
+            section("tomorrow", vec![row("b", 0)]),
+            section("day_after_tomorrow", vec![row("e", 0)]),
+            section("next7_days", vec![near, later]),
+            section("later", vec![row("z", 0)]),
         ]));
         assert_eq!(snap.today, d("2026-11-29"));
         assert_eq!(uids(&snap.overdue), ["o"]);
         assert_eq!(uids(&snap.days[0]), ["a"]);
         assert_eq!(uids(&snap.days[1]), ["b"]);
         assert_eq!(uids(&snap.days[2]), ["e"]);
-        assert_eq!(uids(&snap.completed_today), ["c"]);
-        assert_eq!(uids(&snap.upcoming), ["u1", "u2", "u3"]);
+        assert_eq!(uids(&snap.upcoming), ["u1", "u2"]);
         assert_eq!(snap.upcoming[0].due_date, Some(d("2026-12-03")));
-        assert_eq!(snap.upcoming[2].due_date, Some(d("2027-01-15")));
     }
 
     #[test]
     fn assemble_skips_child_rows() {
         let snap = assemble(view(vec![section(
             "today",
-            None,
             vec![row("a", 0), row("child", 1), row("b", 0)],
         )]));
         assert_eq!(uids(&snap.days[0]), ["a", "b"]);
     }
 
     #[test]
-    fn completed_today_only() {
-        let snap = assemble(view(vec![
-            section("completed", Some("2026-11-28"), vec![row("old", 0)]),
-            section("completed", Some("2026-11-29"), vec![row("new", 0)]),
-        ]));
-        assert_eq!(uids(&snap.completed_today), ["new"]);
+    fn assemble_carries_repeats() {
+        let mut daily = row("r", 0);
+        daily.repeats = true;
+        let snap = assemble(view(vec![section("today", vec![daily, row("o", 0)])]));
+        let reps: Vec<_> = snap.days[0].iter().map(|r| r.repeats).collect();
+        assert_eq!(reps, [true, false]);
+    }
+
+    #[test]
+    fn repeats_defaults_to_false_in_old_caches() {
+        let row: TaskRow = serde_json::from_str(
+            r#"{"uid":"a","title":"A","kind":"Task","due":null,"completed":false}"#,
+        )
+        .unwrap();
+        assert!(!row.repeats);
+    }
+
+    #[test]
+    fn completed_rows_are_skipped() {
+        let mut done = row("done", 0);
+        done.completed = true;
+        let snap = assemble(view(vec![section("today", vec![done, row("open", 0)])]));
+        assert_eq!(uids(&snap.days[0]), ["open"]);
+    }
+
+    #[test]
+    fn old_caches_with_completed_today_still_load() {
+        let snap: TwydoSnapshot = serde_json::from_str(
+            r#"{"today":"2026-11-29","overdue":[],"days":[[],[],[]],
+                "completed_today":[{"uid":"c","title":"C","kind":"Task","due":null,"completed":true}],
+                "upcoming":[],"sync_attention":null}"#,
+        )
+        .unwrap();
+        assert!(snap.days.iter().all(Vec::is_empty));
     }
 
     #[test]

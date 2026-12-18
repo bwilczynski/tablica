@@ -127,13 +127,17 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left, with overdue and today in larger rows above tomorrow and Tuesday and one task done today struck through, a three-day forecast and one row per homelab area on the right">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task, a three-day forecast and one row per homelab area on the right">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
 
-- **Tasks:** overdue, today, tomorrow and the day after, from a [Twydo](#twydo-pairing)
-  gateway. Tasks completed today stay on the list, struck through.
+- **Tasks:** open tasks for the coming week, as in Twydo's Next 7 Days view, from a
+  [Twydo](#twydo-pairing) gateway, in up to three sections: overdue ("2 dni temu"), today
+  (with the time, when a task has one) and the next six days under "Wkrótce" ("jutro",
+  "pojutrze", then the date). Completed tasks and empty sections are left out, and a
+  repeating task shows a repeat icon. With nothing overdue and nothing due this week, a
+  coffee mug.
 - **Weather:** current conditions in the header, with a three-day forecast while all
   is well (Open-Meteo).
 - **Homelab health:** one row per area (internet, network, DNS, NAS containers, disk),
@@ -172,10 +176,11 @@ dashboard shows a placeholder. Its caches are in memory, so a restart starts wit
 empty screen until the first polls land.
 
 <a id="twydo-pairing"></a>
-**Twydo version.** This version needs Twydo 0.8 (protocol 6), in both the daemon and the
-gateway. Upgrade Twydo and tablica together: a Twydo of another protocol generation stops
-tasks from loading (they go stale, and a "twydo protocol mismatch" or "twydo too old" error
-shows in the logs and diagnostics). A task with subtasks is drawn with a square box.
+**Twydo version.** This version needs a Twydo newer than 0.8.0 (protocol 6 with the
+`next_days` view), in both the daemon and the gateway: the tasks are Twydo's Next 7 Days
+view. Upgrade Twydo and tablica together: a Twydo of another protocol generation, or one
+without that view, stops tasks from loading (they go stale, and a "twydo protocol
+mismatch" or "twydo too old" error shows in the logs and diagnostics).
 
 **Twydo pairing.** The tasks need a display key from the Twydo gateway, once:
 

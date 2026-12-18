@@ -1,9 +1,11 @@
 //! The left column of the homelab dashboard: Twydo tasks as a view model.
 //!
-//! Normally the column has two halves under the date: a top block of roomy
-//! rows (Zaległe and Dziś) and a bottom block of compact rows (the next two
-//! days). During an outage through midnight it falls back to one list of
-//! compact rows. Titles take one or two lines, decided by measuring them.
+//! Like Twydo's Next 7 Days view: open tasks only, in up to three sections
+//! that follow each other: Zaległe, Dziś (with times) and Wkrótce, the rest of
+//! the week (with relative days). Empty sections are left out; with none at
+//! all the column shows the coffee mug. During an outage through midnight the
+//! same sections are rebuilt from the snapshot's due days against today, without
+//! Zaległe. Titles take one or two lines, decided by measuring them.
 
 use std::time::Duration;
 
@@ -14,7 +16,7 @@ use tablica_core::cache::Stamped;
 
 use crate::measure::{lines, text_width};
 use crate::text;
-use crate::twydo::{TaskKind, TaskRow, TwydoSnapshot};
+use crate::twydo::{TaskRow, TwydoSnapshot};
 
 /// How often Twydo is polled.
 pub const TWYDO_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -24,15 +26,12 @@ pub const TWYDO_STALE_AFTER: chrono::Duration = chrono::Duration::minutes(10);
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct TaskColumn {
     pub note: Option<String>,
-    pub overdue: Option<Section>,
-    /// Dziś, roomy. `None` in outage mode, where `days` starts with today.
-    pub today: Option<Section>,
-    /// Set when Dziś has neither open rows nor rows completed today.
-    pub empty_today: Option<EmptyToday>,
-    /// Compact days: the bottom half, or every remaining day in outage mode.
-    pub days: Vec<Section>,
-    /// The height of the top block (Zaległe and Dziś); `0` in outage mode.
-    pub top_px: u32,
+    /// Top to bottom; only sections with something to show.
+    pub sections: Vec<Section>,
+    /// The line under the coffee mug, set when there is no section at all:
+    /// nothing overdue and nothing due in the next seven days. Never during
+    /// an outage through midnight, whose list cannot tell.
+    pub coffee: Option<&'static str>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -41,25 +40,17 @@ pub struct Section {
     pub count: Option<String>,
     pub rows: Vec<Row>,
     pub more: Option<String>,
-    pub empty: bool,
-    pub roomy: bool,
+    /// Zaległe: a black header, and labels as black tags.
+    pub overdue: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Row {
     pub title: String,
     pub right: Option<String>,
-    pub done: bool,
-    pub square: bool,
+    /// A repeating task: the repeat icon before the label.
+    pub repeats: bool,
     pub two_lines: bool,
-}
-
-/// Dziś with nothing on it: the mug when it fits, otherwise the text alone.
-#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
-pub struct EmptyToday {
-    pub mug: bool,
-    /// The line under the mug, or alone.
-    pub text: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,13 +71,11 @@ const COLUMN_PX: u32 = 480 - tablica_core::header::HEADER_PX - 24;
 pub(crate) const HEADER_PX: u32 = 32;
 pub(crate) const ROW_PX: u32 = 32;
 pub(crate) const ROW2_PX: u32 = 56;
-pub(crate) const ROOMY_PX: u32 = 40;
-pub(crate) const ROOMY2_PX: u32 = 68;
 pub(crate) const MORE_PX: u32 = 24;
 pub(crate) const NOTE_PX: u32 = 20;
+#[cfg(test)]
 pub(crate) const MUG_PX: u32 = 120;
 pub(crate) const TITLE_FONT: f32 = 21.0;
-pub(crate) const ROOMY_FONT: f32 = 23.0;
 pub(crate) const LABEL_FONT: f32 = 17.0;
 pub(crate) const LABEL_WEIGHT: f32 = 600.0;
 /// `.L` content width beside the right column: 450 − 2 × 22px padding.
@@ -100,8 +89,11 @@ pub(crate) const PILL_FONT: f32 = 14.0;
 pub(crate) const PILL_WEIGHT: f32 = 700.0;
 pub(crate) const PILL_PAD: f32 = 14.0;
 pub(crate) const BOX: f32 = 18.0;
-pub(crate) const ROOMY_BOX: f32 = 22.0;
+/// The repeat icon (`.rp`), after the title and before the label.
+pub(crate) const REPEAT_W: f32 = 18.0;
 const OVERDUE_MAX_ROWS: usize = 3;
+/// The last day shown is today + `WEEK_DAYS` − 1, as in Twydo's Next 7 Days.
+const WEEK_DAYS: i64 = 7;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS_FULL: [&str; 7] = [
@@ -186,15 +178,16 @@ fn due_time(due: &Option<String>) -> Option<NaiveTime> {
     }
 }
 
-/// The width a row's title gets: the row minus the checkbox, the gap and,
-/// with a right label, another gap, the label's padding and the label.
+/// The width a row's title gets: the row minus the checkbox and the gap,
+/// with the repeat icon another gap and the icon, and with a right label
+/// another gap, the label's padding and the label.
 /// `pill`: the label is an overdue row's black tag, measured in its style.
-pub(crate) fn title_width(full: bool, roomy: bool, right: Option<&str>, pill: bool) -> f32 {
+pub(crate) fn title_width(full: bool, right: Option<&str>, pill: bool, repeats: bool) -> f32 {
     let width = if full { FULL_W } else { SPLIT_W };
-    let checkbox = if roomy { ROOMY_BOX } else { BOX };
     width
-        - checkbox
+        - BOX
         - GAP
+        - if repeats { GAP + REPEAT_W } else { 0.0 }
         - right.map_or(0.0, |r| {
             if pill {
                 GAP + PILL_PAD + text_width(r, PILL_FONT, PILL_WEIGHT)
@@ -209,8 +202,7 @@ fn to_row(t: &TaskRow) -> Row {
     Row {
         title: t.title.clone(),
         right: due_time(&t.due).map(text::hhmm),
-        done: t.completed,
-        square: t.kind != TaskKind::Task,
+        repeats: t.repeats,
         two_lines: false,
     }
 }
@@ -224,7 +216,7 @@ fn overdue_row(t: &TaskRow, today: NaiveDate) -> Row {
             match age {
                 0 => Some(time.map_or_else(|| text::DUE_TODAY.to_string(), text::hhmm)),
                 1 => Some(text::DUE_YESTERDAY.to_string()),
-                2..=6 => on(age).map(|d| text::weekday_short2(d).to_string()),
+                2..=6 => Some(text::days_ago(age)),
                 7.. => on(age).map(text::dd_mm),
                 _ => None,
             }
@@ -234,82 +226,38 @@ fn overdue_row(t: &TaskRow, today: NaiveDate) -> Row {
     row
 }
 
-fn section(title: String, rows: Vec<Row>, roomy: bool, full: bool) -> Section {
-    labeled_section(title, rows, roomy, full, false)
-}
-
-/// `pill`: the rows' labels are black tags (Zaległe).
-fn labeled_section(
-    title: String,
-    mut rows: Vec<Row>,
-    roomy: bool,
-    full: bool,
-    pill: bool,
-) -> Section {
-    let font = if roomy { ROOMY_FONT } else { TITLE_FONT };
+/// `overdue`: the rows' labels are black tags (Zaległe).
+fn section(title: String, mut rows: Vec<Row>, full: bool, overdue: bool) -> Section {
     for r in &mut rows {
-        let width = title_width(full, roomy, r.right.as_deref(), pill);
-        r.two_lines = lines(&r.title, font, width) == 2;
+        let width = title_width(full, r.right.as_deref(), overdue, r.repeats);
+        r.two_lines = lines(&r.title, TITLE_FONT, width) == 2;
     }
     Section {
         title,
         count: None,
-        empty: rows.is_empty(),
         rows,
         more: None,
-        roomy,
+        overdue,
     }
 }
 
-pub(crate) fn row_px(r: &Row, roomy: bool) -> u32 {
-    match (roomy, r.two_lines) {
-        (false, false) => ROW_PX,
-        (false, true) => ROW2_PX,
-        (true, false) => ROOMY_PX,
-        (true, true) => ROOMY2_PX,
-    }
+pub(crate) fn row_px(r: &Row) -> u32 {
+    if r.two_lines { ROW2_PX } else { ROW_PX }
 }
 
 fn section_px(s: &Section) -> u32 {
-    let body = if s.empty {
-        if s.roomy { ROOMY_PX } else { ROW_PX }
-    } else {
-        s.rows.iter().map(|r| row_px(r, s.roomy)).sum()
-    };
-    HEADER_PX + body + if s.more.is_some() { MORE_PX } else { 0 }
+    HEADER_PX + s.rows.iter().map(row_px).sum::<u32>() + if s.more.is_some() { MORE_PX } else { 0 }
 }
 
 #[cfg(test)]
-fn empty_today_px(e: Option<EmptyToday>) -> u32 {
-    match e {
-        None => 0,
-        Some(EmptyToday { mug: true, .. }) => MUG_PX,
-        Some(EmptyToday { mug: false, .. }) => ROOMY_PX,
-    }
-}
-
-#[cfg(test)]
-/// The content height of the top block: Zaległe, Dziś and an empty Dziś's body.
-pub(crate) fn top_content_px(col: &TaskColumn) -> u32 {
-    col.overdue
-        .iter()
-        .chain(&col.today)
-        .map(section_px)
-        .sum::<u32>()
-        + empty_today_px(col.empty_today)
-}
-
-#[cfg(test)]
-/// The height the column occupies under the template's row heights: both
-/// halves and the note.
+/// The height the column occupies under the template's row heights.
 pub(crate) fn column_px(col: &TaskColumn) -> u32 {
-    top_content_px(col)
-        + col.days.iter().map(section_px).sum::<u32>()
+    col.sections.iter().map(section_px).sum::<u32>()
         + if col.note.is_some() { NOTE_PX } else { 0 }
+        + if col.coffee.is_some() { MUG_PX } else { 0 }
 }
 
 /// A section being fitted, with how many of its rows are hidden.
-#[derive(Clone)]
 struct Fit {
     sec: Section,
     hidden: usize,
@@ -328,13 +276,32 @@ impl Fit {
         self.sec.rows.pop();
         self.hidden += 1;
         self.sec.more = Some(text::more(self.hidden));
-        self.sec.empty = false;
     }
+}
 
-    /// Hides rows from the end while `over` and more than `keep` remain.
-    fn cut_to(&mut self, keep: usize, over: impl Fn(&Self) -> bool) {
-        while self.sec.rows.len() > keep && over(self) {
-            self.hide_last();
+/// The section with the most visible rows, more than `min`; ties go to the
+/// later section.
+fn longest(fits: &[Fit], min: usize) -> Option<usize> {
+    fits.iter()
+        .enumerate()
+        .filter(|(_, f)| f.sec.rows.len() > min)
+        .max_by_key(|(i, f)| (f.sec.rows.len(), *i))
+        .map(|(i, _)| i)
+}
+
+fn fits_px(fits: &[Fit]) -> u32 {
+    fits.iter().map(Fit::px).sum()
+}
+
+/// Cuts the longest section, keeping one row each, then down to bare
+/// `+N więcej`, until the sections fit `limit`.
+fn fit(fits: &mut [Fit], limit: u32) {
+    for keep in [1, 0] {
+        while fits_px(fits) > limit {
+            match longest(fits, keep) {
+                Some(i) => fits[i].hide_last(),
+                None => break,
+            }
         }
     }
 }
@@ -356,11 +323,8 @@ fn build_with_budget(
     let render_date = now.date_naive();
     let mut col = TaskColumn {
         note: None,
-        overdue: None,
-        today: None,
-        empty_today: None,
-        days: Vec::new(),
-        top_px: 0,
+        sections: Vec::new(),
+        coffee: None,
     };
     let Some(stamped) = snapshot else {
         col.note = Some(text::TASKS_NO_DATA.to_string());
@@ -373,256 +337,91 @@ fn build_with_budget(
         col.note = Some(text::tasks_stale(fetched, render_date));
     }
 
-    if earlier_day {
-        build_outage(&mut col, snap, render_date, budget, full);
+    // In an outage the snapshot's "today" is past: its sections are rebuilt
+    // against the render date, and its overdue tasks, which may since be done,
+    // are left out.
+    let mut fits = if earlier_day {
+        week_sections(snap, render_date, false, full)
+    } else {
+        week_sections(snap, snap.today, true, full)
+    };
+    fits.retain(|f| !f.sec.rows.is_empty());
+    // An outage list leaves out overdue tasks and those whose day has passed,
+    // so an empty one does not mean a free week: no mug then, only the note.
+    if fits.is_empty() {
+        col.coffee = (!earlier_day).then_some(text::EMPTY_TODAY);
         return col;
     }
+    let note = if col.note.is_some() { NOTE_PX } else { 0 };
+    fit(&mut fits, budget.saturating_sub(note));
+    col.sections = fits.into_iter().map(|f| f.sec).collect();
+    col
+}
 
-    let overdue = (!snap.overdue.is_empty()).then(|| {
+/// Every task of the snapshot's week with its due day: the day sections by
+/// their place, the rest by their due date. In date order.
+fn dated(snap: &TwydoSnapshot) -> Vec<(&TaskRow, NaiveDate)> {
+    let mut out: Vec<(&TaskRow, NaiveDate)> = Vec::new();
+    for (i, open) in snap.days.iter().enumerate() {
+        let day = snap.today + chrono::Duration::days(i as i64);
+        out.extend(open.iter().map(|t| (t, day)));
+    }
+    out.extend(snap.upcoming.iter().filter_map(|t| Some((t, t.due_date?))));
+    // Stable: a day keeps Twydo's order.
+    out.sort_by_key(|(_, day)| *day);
+    out
+}
+
+/// Zaległe (with `overdue`), Dziś, then Wkrótce: from the day after `today`
+/// to the week's last day.
+fn week_sections(snap: &TwydoSnapshot, today: NaiveDate, overdue: bool, full: bool) -> Vec<Fit> {
+    let mut fits = Vec::new();
+
+    if overdue {
         let rows: Vec<Row> = snap
             .overdue
             .iter()
             .take(OVERDUE_MAX_ROWS)
             .map(|t| overdue_row(t, snap.today))
             .collect();
-        let mut f = Fit::new(labeled_section(
-            text::OVERDUE_HEADER.to_string(),
-            rows,
-            true,
-            full,
-            true,
-        ));
+        let mut f = Fit::new(section(text::OVERDUE_HEADER.to_string(), rows, full, true));
         // The total, hidden rows included; fitting never changes it.
         f.sec.count = Some(snap.overdue.len().to_string());
         f.hidden = snap.overdue.len().saturating_sub(OVERDUE_MAX_ROWS);
         f.sec.more = (f.hidden > 0).then(|| text::more(f.hidden));
-        f
-    });
+        fits.push(f);
+    }
 
-    let mut rows: Vec<Row> = snap.days[0].iter().map(to_row).collect();
-    rows.extend(snap.completed_today.iter().map(to_row));
-    let empty_today = rows.is_empty();
-    let mut today = section(text::TODAY_HEADER.to_string(), rows, true, full);
-    // An empty Dziś shows its own body instead of the `—` row.
-    today.empty = false;
-    today.count = (!empty_today).then(|| {
-        format!(
-            "{}/{}",
-            snap.completed_today.len(),
-            snap.days[0].len() + snap.completed_today.len()
-        )
-    });
-
-    let mut days: Vec<Fit> = snap.days[1..]
+    let dated = dated(snap);
+    let rows = dated
         .iter()
-        .enumerate()
-        .map(|(i, open)| {
-            let title = match i {
-                0 => text::TOMORROW_HEADER.to_string(),
-                _ => text::weekday_long(snap.today + chrono::Duration::days(i as i64 + 1))
-                    .to_string(),
-            };
-            Fit::new(section(
-                title,
-                open.iter().map(to_row).collect(),
-                false,
-                full,
-            ))
+        .filter(|(_, day)| *day == today)
+        .map(|(t, _)| to_row(t))
+        .collect();
+    fits.push(Fit::new(section(
+        text::TODAY_HEADER.to_string(),
+        rows,
+        full,
+        false,
+    )));
+
+    // Wkrótce: each row labelled with its day only (no time).
+    let last = today + chrono::Duration::days(WEEK_DAYS - 1);
+    let rows = dated
+        .iter()
+        .filter(|(_, day)| *day > today && *day <= last)
+        .map(|(t, day)| Row {
+            right: Some(text::relative_day(*day, today)),
+            ..to_row(t)
         })
         .collect();
-
-    // Nothing tomorrow or the day after: the bottom shows what is coming.
-    if snap.days[1..].iter().all(Vec::is_empty) && !snap.upcoming.is_empty() {
-        let rows: Vec<Row> = snap
-            .upcoming
-            .iter()
-            .filter_map(|t| {
-                let mut row = to_row(t);
-                row.right = Some(text::upcoming_date(t.due_date?, snap.today));
-                Some(row)
-            })
-            .collect();
-        if !rows.is_empty() {
-            days = vec![Fit::new(section(
-                text::UPCOMING_HEADER.to_string(),
-                rows,
-                false,
-                full,
-            ))];
-        }
-    }
-
-    fit_halves(
-        &mut col,
-        budget,
-        Halves {
-            overdue,
-            today: Fit::new(today),
-            empty_today,
-            days,
-        },
-    );
-    col
-}
-
-/// Outage mode: every remaining day of the snapshot as one compact list.
-fn build_outage(
-    col: &mut TaskColumn,
-    snap: &TwydoSnapshot,
-    render_date: NaiveDate,
-    budget: u32,
-    full: bool,
-) {
-    let mut days: Vec<Fit> = snap
-        .days
-        .iter()
-        .enumerate()
-        .filter_map(|(i, open)| {
-            let date = snap.today + chrono::Duration::days(i as i64);
-            let mut rows: Vec<Row> = open.iter().map(to_row).collect();
-            if i == 0 {
-                rows.extend(snap.completed_today.iter().map(to_row));
-            }
-            (date >= render_date)
-                .then(|| Fit::new(section(text::abs_header(date), rows, false, full)))
-        })
-        .collect();
-    let note = if col.note.is_some() { NOTE_PX } else { 0 };
-    fit_days(&mut days, budget.saturating_sub(note));
-    col.days = days.into_iter().map(|f| f.sec).collect();
-}
-
-/// The visible-row-longest day with more than `min` rows; ties go to the later day.
-fn longest_day(days: &[Fit], min: usize) -> Option<usize> {
-    days.iter()
-        .enumerate()
-        .filter(|(_, f)| f.sec.rows.len() > min)
-        .max_by_key(|(i, f)| (f.sec.rows.len(), *i))
-        .map(|(i, _)| i)
-}
-
-fn days_px(days: &[Fit]) -> u32 {
-    days.iter().map(Fit::px).sum()
-}
-
-/// Every day's header with a bare `+N więcej`, or `—` for a day without rows.
-fn days_min_px(days: &[Fit]) -> u32 {
-    days.iter()
-        .map(|f| {
-            HEADER_PX
-                + if f.sec.empty && f.hidden == 0 {
-                    ROW_PX
-                } else {
-                    MORE_PX
-                }
-        })
-        .sum()
-}
-
-/// Cuts the longest day, keeping one row each, then down to bare `+N więcej`,
-/// until the days fit `limit`. Returns their height.
-fn fit_days(days: &mut [Fit], limit: u32) -> u32 {
-    for keep in [1, 0] {
-        while days_px(days) > limit {
-            match longest_day(days, keep) {
-                Some(i) => days[i].hide_last(),
-                None => break,
-            }
-        }
-    }
-    days_px(days)
-}
-
-/// The normal column's sections before fitting.
-#[derive(Clone)]
-struct Halves {
-    overdue: Option<Fit>,
-    today: Fit,
-    empty_today: bool,
-    days: Vec<Fit>,
-}
-
-fn shrink_overdue(od: &mut Option<Fit>) {
-    if let Some(f) = od {
-        f.cut_to(1, |_| true);
-    }
-}
-
-fn fit_halves(col: &mut TaskColumn, budget: u32, mut input: Halves) {
-    loop {
-        let note_px = if col.note.is_some() { NOTE_PX } else { 0 };
-        let avail = budget.saturating_sub(note_px);
-        let Halves {
-            mut overdue,
-            mut today,
-            empty_today,
-            mut days,
-        } = input.clone();
-
-        // 1. Bottom: its half, or its minimum when that is more.
-        let bottom_limit = (avail - avail / 2).max(days_min_px(&days));
-        let bottom = fit_days(&mut days, bottom_limit);
-        // 2. Top: whatever the bottom leaves.
-        let top_px = avail.saturating_sub(bottom);
-
-        let top = |od: &Option<Fit>, today: &Fit, body: u32| {
-            od.as_ref().map_or(0, Fit::px) + today.px() + body
-        };
-        let over = |od: &Option<Fit>, today: &Fit, body: u32| top(od, today, body) > top_px;
-
-        // An empty Dziś's body: the mug when it fits, Zaległe shrunk if need be.
-        let mut mug = false;
-        if empty_today {
-            let mut shrunk = overdue.clone();
-            shrink_overdue(&mut shrunk);
-            if !over(&overdue, &today, MUG_PX) {
-                mug = true;
-            } else if !over(&shrunk, &today, MUG_PX) {
-                overdue = shrunk;
-                mug = true;
-            }
-        }
-        let body = match (empty_today, mug) {
-            (false, _) => 0,
-            (true, true) => MUG_PX,
-            (true, false) => ROOMY_PX,
-        };
-
-        // 3.1 Dziś down to one row, completed rows first (they are last).
-        let od_px = overdue.as_ref().map_or(0, Fit::px);
-        today.cut_to(1, |t| od_px + t.px() + body > top_px);
-        // 3.2 Zaległe down to one row.
-        if over(&overdue, &today, body) {
-            shrink_overdue(&mut overdue);
-        }
-        // 3.3 Zaległe into the note.
-        if over(&overdue, &today, body)
-            && let Some(od) = overdue.take()
-        {
-            let extra = text::overdue_more(od.sec.rows.len() + od.hidden);
-            col.note = Some(match col.note.take() {
-                Some(note) => format!("{note} · {extra}"),
-                None => extra,
-            });
-            // Fit both halves again without Zaległe: Dziś and the mug get
-            // the space it leaves, and a new note takes its line first.
-            input.overdue = None;
-            continue;
-        }
-        // 3.4 Dziś down to a bare `+N więcej`.
-        let od_px = overdue.as_ref().map_or(0, Fit::px);
-        today.cut_to(0, |t| od_px + t.px() + body > top_px);
-
-        col.overdue = overdue.map(|f| f.sec);
-        col.today = Some(today.sec);
-        col.empty_today = empty_today.then_some(EmptyToday {
-            mug,
-            text: text::EMPTY_TODAY,
-        });
-        col.days = days.into_iter().map(|f| f.sec).collect();
-        col.top_px = top_px;
-        return;
-    }
+    fits.push(Fit::new(section(
+        text::UPCOMING_HEADER.to_string(),
+        rows,
+        full,
+        false,
+    )));
+    fits
 }
 
 #[cfg(test)]
@@ -630,6 +429,7 @@ mod tests {
     use super::*;
     use crate::measure::lines;
     use crate::test_support::{sample_twydo, task, task_on};
+    use crate::twydo::TaskKind;
     use chrono::TimeZone;
     use chrono_tz::Europe::Warsaw;
 
@@ -642,6 +442,14 @@ mod tests {
 
     fn sunday() -> DateTime<Tz> {
         at(2026, 11, 29, 13, 45)
+    }
+
+    fn monday() -> DateTime<Tz> {
+        at(2026, 11, 30, 8, 0)
+    }
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
     }
 
     fn t(h: u32, m: u32) -> Option<NaiveTime> {
@@ -684,6 +492,15 @@ mod tests {
         s
     }
 
+    /// Nothing overdue, done or due.
+    fn empty(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
+        snap(now, |s| {
+            s.overdue.clear();
+            s.days = Default::default();
+            s.upcoming.clear();
+        })
+    }
+
     fn stale(s: &mut Stamped<TwydoSnapshot>, now: DateTime<Tz>) {
         s.fetched_at = (now - chrono::Duration::hours(2)).with_timezone(&Utc);
     }
@@ -697,31 +514,23 @@ mod tests {
         build_with_budget(Some(s), now, 2000, false)
     }
 
-    fn day_counts(col: &TaskColumn) -> Vec<usize> {
-        col.days.iter().map(|s| s.rows.len()).collect()
+    fn titles(col: &TaskColumn) -> Vec<&str> {
+        col.sections.iter().map(|s| s.title.as_str()).collect()
     }
 
-    fn bottom_px(col: &TaskColumn) -> u32 {
-        col.days.iter().map(section_px).sum()
+    fn sec<'a>(col: &'a TaskColumn, title: &str) -> &'a Section {
+        col.sections
+            .iter()
+            .find(|s| s.title == title)
+            .unwrap_or_else(|| panic!("no {title} in {:?}", titles(col)))
     }
 
-    fn today(col: &TaskColumn) -> &Section {
-        col.today.as_ref().unwrap()
+    fn counts(col: &TaskColumn) -> Vec<usize> {
+        col.sections.iter().map(|s| s.rows.len()).collect()
     }
 
-    /// The column fits `budget`, and the top block's content fits `top_px`.
     fn assert_fits(col: &TaskColumn, budget: u32) {
         assert!(column_px(col) <= budget, "{} px > {budget}", column_px(col));
-        if col.today.is_some() {
-            let note = if col.note.is_some() { NOTE_PX } else { 0 };
-            assert!(
-                top_content_px(col) <= col.top_px,
-                "top {} px > {}",
-                top_content_px(col),
-                col.top_px
-            );
-            assert_eq!(col.top_px + bottom_px(col) + note, budget);
-        }
     }
 
     /// Visible rows plus the hidden count of a section.
@@ -739,10 +548,6 @@ mod tests {
             })
             .unwrap_or(0);
         s.rows.len() + hidden
-    }
-
-    fn more_text(n: usize) -> String {
-        format!("+{n} więcej")
     }
 
     #[test]
@@ -781,44 +586,115 @@ mod tests {
         let s = snap(now, |s| {
             s.days[0] = vec![task("x", "X", TaskKind::Task, Some("Someday 10:00"), false)];
         });
-        let col = split(&s, now);
-        assert_eq!(today(&col).rows[0].right, None);
+        assert_eq!(sec(&split(&s, now), "Dziś").rows[0].right, None);
     }
 
     #[test]
-    fn sections_and_titles() {
+    fn sections_follow_the_week() {
         let col = split(&sample_twydo(sunday()), sunday());
-        assert_eq!(today(&col).title, "Dziś");
-        assert!(today(&col).roomy);
-        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Jutro", "Wtorek"]);
-        assert!(col.days.iter().all(|s| !s.roomy));
-        assert_eq!(col.overdue.as_ref().unwrap().title, "Zaległe");
-        assert_eq!(col.overdue.as_ref().unwrap().count.as_deref(), Some("1"));
+        assert_eq!(titles(&col), ["Zaległe", "Dziś", "Wkrótce"]);
+        assert!(col.sections[0].overdue);
+        assert!(col.sections[1..].iter().all(|s| !s.overdue));
+        assert_eq!(col.sections[0].count.as_deref(), Some("1"));
+        assert!(col.sections[1..].iter().all(|s| s.count.is_none()));
         assert_eq!(col.note, None);
-        assert_eq!(col.empty_today, None);
-        assert_eq!(today(&col).rows[0].right.as_deref(), Some("18:00"));
-        assert!(col.days[1].rows[0].square);
-        assert!(!col.days[0].rows[0].square);
-        // The calm screenshot shows Dziś whole, the completed row included.
-        assert_eq!(today(&col).rows.len(), 3);
-        assert_eq!(today(&col).more, None);
+        assert_eq!(col.coffee, None);
+        // Dziś: the time where a task has one, else nothing.
+        let dzis: Vec<_> = sec(&col, "Dziś")
+            .rows
+            .iter()
+            .map(|r| r.right.as_deref())
+            .collect();
+        assert_eq!(dzis, [Some("18:00"), None]);
+        // Wkrótce: the day only, never the time ("Tomorrow 10:00").
+        let wk: Vec<_> = sec(&col, "Wkrótce")
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.right.as_deref()))
+            .collect();
+        assert_eq!(
+            wk,
+            [
+                ("Wystawić fakturę", Some("jutro")),
+                ("Zamówić kawę", Some("jutro")),
+                ("Miesięczny bilans", Some("pojutrze"))
+            ]
+        );
         assert_fits(&col, COLUMN_PX);
     }
 
     #[test]
-    fn dzis_count_includes_completed() {
-        let col = split(&sample_twydo(sunday()), sunday());
-        assert_eq!(today(&col).count.as_deref(), Some("1/3"));
-        assert_eq!(col.days[0].count, None);
+    fn empty_sections_are_left_out() {
+        let now = sunday();
+        let s = snap(now, |s| {
+            s.overdue.clear();
+            s.days[0].clear();
+        });
+        let col = split(&s, now);
+        assert_eq!(titles(&col), ["Wkrótce"]);
+        assert_eq!(col.coffee, None);
+        let s = snap(now, |s| s.days = Default::default());
+        let col = split(&s, now);
+        assert_eq!(titles(&col), ["Zaległe"]);
+        assert_eq!(col.coffee, None);
     }
 
     #[test]
-    fn completed_rows_follow_open_rows_and_are_done() {
-        let col = roomy(&sample_twydo(sunday()), sunday());
-        let done: Vec<_> = today(&col).rows.iter().map(|r| r.done).collect();
-        assert_eq!(done, [false, false, true]);
-        assert_eq!(today(&col).rows[2].title, "Wymienić kluczyk w aucie");
+    fn repeats_carries_through() {
+        let now = sunday();
+        let s = snap(now, |s| s.days[0][1].repeats = true);
+        let col = split(&s, now);
+        let reps: Vec<_> = sec(&col, "Dziś").rows.iter().map(|r| r.repeats).collect();
+        assert_eq!(reps, [false, true]);
+    }
+
+    #[test]
+    fn repeats_in_every_section() {
+        let now = monday();
+        let s = snap(now, |s| {
+            s.overdue[0].repeats = true;
+            s.days[1][0].repeats = true;
+            s.upcoming = vec![TaskRow {
+                repeats: true,
+                ..task_on("u", "Przegląd", d(2026, 12, 4))
+            }];
+        });
+        let col = roomy(&s, now);
+        assert!(sec(&col, "Zaległe").rows[0].repeats);
+        let wk: Vec<_> = sec(&col, "Wkrótce")
+            .rows
+            .iter()
+            .map(|r| r.repeats)
+            .collect();
+        // The sample's "Miesięczny bilans" (pojutrze) repeats too.
+        assert_eq!(wk, [true, false, true, true]);
+    }
+
+    #[test]
+    fn repeat_icon_narrows_title() {
+        for full in [false, true] {
+            let mut title = String::from("Zadzwonić");
+            let mut n = 0;
+            while !(lines(&title, TITLE_FONT, title_width(full, None, false, false)) == 1
+                && lines(&title, TITLE_FONT, title_width(full, None, false, true)) == 2)
+            {
+                n += 1;
+                assert!(n < 200, "no title fits between the widths (full: {full})");
+                title.push_str(if n % 2 == 0 { " do" } else { " i" });
+            }
+            let now = sunday();
+            let s = snap(now, |s| {
+                s.days[0] = vec![
+                    task("a", &title, TaskKind::Task, Some("Today"), false),
+                    task("b", &title, TaskKind::Task, Some("Today"), false),
+                ];
+                s.days[0][0].repeats = true;
+            });
+            let col = build_with_budget(Some(&s), now, 2000, full);
+            let dzis = sec(&col, "Dziś");
+            assert!(dzis.rows[0].two_lines, "full: {full}");
+            assert!(!dzis.rows[1].two_lines, "full: {full}");
+        }
     }
 
     #[test]
@@ -831,9 +707,13 @@ mod tests {
                 task("c", "C", TaskKind::Task, Some("2 days ago"), false),
             ];
         });
-        let od = roomy(&s, now).overdue.unwrap();
-        let right: Vec<_> = od.rows.iter().map(|r| r.right.as_deref()).collect();
-        assert_eq!(right, [Some("09:00"), Some("wczoraj"), Some("pt")]);
+        let col = roomy(&s, now);
+        let right: Vec<_> = col.sections[0]
+            .rows
+            .iter()
+            .map(|r| r.right.as_deref())
+            .collect();
+        assert_eq!(right, [Some("09:00"), Some("wczoraj"), Some("2 dni temu")]);
 
         let s = snap(now, |s| {
             s.overdue = vec![
@@ -842,50 +722,37 @@ mod tests {
                 task("c", "C", TaskKind::Task, Some("Fri"), false),
             ];
         });
-        let od = roomy(&s, now).overdue.unwrap();
-        let right: Vec<_> = od.rows.iter().map(|r| r.right.as_deref()).collect();
+        let col = roomy(&s, now);
+        let right: Vec<_> = col.sections[0]
+            .rows
+            .iter()
+            .map(|r| r.right.as_deref())
+            .collect();
         assert_eq!(right, [Some("dziś"), Some("21.11"), None]);
     }
 
     #[test]
     fn overdue_capped_at_three() {
         let now = sunday();
-        let s = snap(now, |s| {
-            s.overdue = rows(5, "o");
-            s.days = Default::default();
-            s.completed_today.clear();
-        });
-        let od = roomy(&s, now).overdue.unwrap();
+        let mut s = empty(now);
+        s.data.overdue = rows(5, "o");
+        let col = roomy(&s, now);
+        let od = sec(&col, "Zaległe");
         assert_eq!(od.rows.len(), 3);
         assert_eq!(od.more.as_deref(), Some("+2 więcej"));
         assert_eq!(od.count.as_deref(), Some("5"));
     }
 
     #[test]
-    fn overdue_rows_are_roomy() {
-        let col = split(&sample_twydo(sunday()), sunday());
-        let od = col.overdue.as_ref().unwrap();
-        assert!(od.roomy);
-        assert!(od.rows.iter().all(|r| row_px(r, od.roomy) == 40));
-    }
-
-    #[test]
-    fn no_overdue_section_when_empty() {
-        let now = sunday();
-        let s = snap(now, |s| s.overdue.clear());
-        assert_eq!(split(&s, now).overdue, None);
-    }
-
-    #[test]
     fn long_title_takes_two_lines() {
-        assert!(LONG.chars().count() >= 90);
         let now = sunday();
         let s = snap(now, |s| s.days[0] = long_rows(1, "a"));
         let col = split(&s, now);
-        let row = &today(&col).rows[0];
+        let row = &sec(&col, "Dziś").rows[0];
         assert!(row.two_lines);
-        assert_eq!(row_px(row, true), 68);
-        assert!(!today(&col).rows[1].two_lines);
+        assert_eq!(row_px(row), ROW2_PX);
+        assert!(!sec(&col, "Wkrótce").rows[0].two_lines);
+        assert_fits(&col, COLUMN_PX);
     }
 
     #[test]
@@ -893,15 +760,15 @@ mod tests {
         for full in [false, true] {
             let mut title = String::from("Zadzwonić");
             let mut n = 0;
-            while !(lines(&title, ROOMY_FONT, title_width(full, true, None, false)) == 1
+            while !(lines(&title, TITLE_FONT, title_width(full, None, false, false)) == 1
                 && lines(
                     &title,
-                    ROOMY_FONT,
-                    title_width(full, true, Some("18:00"), false),
+                    TITLE_FONT,
+                    title_width(full, Some("18:00"), false, false),
                 ) == 2)
             {
                 n += 1;
-                assert!(n < 100, "no title fits between the widths (full: {full})");
+                assert!(n < 200, "no title fits between the widths (full: {full})");
                 title.push_str(if n % 2 == 0 { " do" } else { " pana" });
             }
             let now = sunday();
@@ -912,8 +779,8 @@ mod tests {
                 ];
             });
             let col = build_with_budget(Some(&s), now, 2000, full);
-            assert!(today(&col).rows[0].two_lines, "full: {full}");
-            assert!(!today(&col).rows[1].two_lines, "full: {full}");
+            assert!(sec(&col, "Dziś").rows[0].two_lines, "full: {full}");
+            assert!(!sec(&col, "Dziś").rows[1].two_lines, "full: {full}");
         }
     }
 
@@ -925,213 +792,115 @@ mod tests {
         let s = snap(now, |s| {
             s.days[1] = vec![task("t", title, TaskKind::Task, Some("Tomorrow"), false)];
         });
-        assert!(build_tasks(Some(&s), now, false).days[0].rows[0].two_lines);
-        assert!(!build_tasks(Some(&s), now, true).days[0].rows[0].two_lines);
+        assert!(sec(&build_tasks(Some(&s), now, false), "Wkrótce").rows[0].two_lines);
+        assert!(!sec(&build_tasks(Some(&s), now, true), "Wkrótce").rows[0].two_lines);
     }
 
     #[test]
-    fn top_half_gets_at_least_half() {
-        let now = sunday();
+    fn wkrotce_holds_the_rest_of_the_week() {
+        let now = monday();
         let s = snap(now, |s| {
-            s.days = [rows(1, "a"), rows(8, "b"), rows(1, "c")];
-            s.completed_today.clear();
+            s.upcoming = vec![
+                task_on("u1", "Przegląd auta", d(2026, 12, 3)),
+                task_on("u2", "Odnowić domenę", d(2026, 12, 6)),
+                task_on("u3", "Za tydzień", d(2026, 12, 7)),
+                task_on("u4", "Urodziny", d(2026, 12, 15)),
+            ];
         });
-        let col = split(&s, now);
-        assert!(col.top_px >= 202, "{}", col.top_px);
-        assert!(col.days[0].more.is_some());
-        assert_eq!(total_of(&col.days[0]), 8);
-        assert_eq!(today(&col).rows.len(), 1);
-        assert_fits(&col, COLUMN_PX);
-    }
-
-    #[test]
-    fn top_grows_when_bottom_is_short() {
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.days = [rows(9, "a"), rows(1, "b"), rows(1, "c")];
-            s.completed_today.clear();
-        });
-        let col = split(&s, now);
-        assert_eq!(col.top_px, COLUMN_PX - bottom_px(&col));
-        assert!(col.top_px > 202, "{}", col.top_px);
-        assert_eq!(day_counts(&col), [1, 1]);
-        assert_fits(&col, COLUMN_PX);
-    }
-
-    #[test]
-    fn dzis_keeps_a_row_before_zalegle_keeps_any() {
-        // 390 px: the bottom (176 px either way) leaves the top 214 px, where
-        // Dziś (100) and one Zaległe row with its `+N` (124) do not fit together.
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.overdue = long_rows(3, "o");
-            s.days = [long_rows(1, "a"), rows(8, "b"), rows(8, "c")];
-            s.completed_today.clear();
-        });
-        let col = build_with_budget(Some(&s), now, 390, false);
-        assert_eq!(bottom_px(&col), 176);
-        assert_eq!(today(&col).rows.len(), 1);
-        assert!(today(&col).rows[0].two_lines);
-        assert_eq!(col.overdue, None);
-        assert_eq!(col.note.as_deref(), Some("+3 zaległe"));
-        assert_fits(&col, 390);
-    }
-
-    #[test]
-    fn empty_today_shows_mug() {
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.days[0].clear();
-            s.days[1].clear();
-            s.completed_today.clear();
-        });
-        let col = split(&s, now);
+        let col = roomy(&s, now);
+        assert_eq!(titles(&col), ["Zaległe", "Dziś", "Wkrótce"]);
+        let wk = sec(&col, "Wkrótce");
+        let rows: Vec<_> = wk
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.right.as_deref()))
+            .collect();
+        // Tomorrow, the day after, then the upcoming rows up to day 6.
         assert_eq!(
-            col.empty_today,
-            Some(EmptyToday {
-                mug: true,
-                text: text::EMPTY_TODAY
-            })
+            rows,
+            [
+                ("Wystawić fakturę", Some("jutro")),
+                ("Zamówić kawę", Some("jutro")),
+                ("Miesięczny bilans", Some("pojutrze")),
+                ("Przegląd auta", Some("cz. 03.12")),
+                ("Odnowić domenę", Some("nd. 06.12"))
+            ]
         );
-        let dzis = today(&col);
-        assert_eq!(dzis.title, "Dziś");
-        assert_eq!(dzis.count, None);
-        assert!(dzis.rows.is_empty() && !dzis.empty && dzis.more.is_none());
-        assert!(col.days[0].empty);
-        assert!(!col.days[1].empty);
+        assert!(wk.count.is_none() && wk.more.is_none());
+    }
+
+    #[test]
+    fn coffee_when_the_week_is_empty() {
+        let now = monday();
+        let mut s = empty(now);
+        // Due beyond the week: does not count.
+        s.data.upcoming = vec![task_on("u", "Urodziny", d(2026, 12, 7))];
+        let col = split(&s, now);
+        assert!(col.sections.is_empty());
+        assert_eq!(col.coffee, Some(text::EMPTY_TODAY));
         assert_eq!(text::EMPTY_TODAY, "Możesz iść na kawę.");
         assert_fits(&col, COLUMN_PX);
     }
 
     #[test]
-    fn all_done_today_shows_rows_not_mug() {
+    fn no_coffee_with_anything_in_the_week() {
+        let now = monday();
+        let mut s = empty(now);
+        s.data.upcoming = vec![task_on("u", "Przegląd", d(2026, 12, 6))];
+        assert_eq!(split(&s, now).coffee, None);
+        let mut s = empty(now);
+        s.data.overdue = rows(1, "o");
+        assert_eq!(split(&s, now).coffee, None);
+    }
+
+    #[test]
+    fn overflow_cuts_the_longest_section_first() {
         let now = sunday();
         let s = snap(now, |s| {
-            s.days[0].clear();
-            s.completed_today.truncate(1);
+            s.overdue = rows(2, "o");
+            s.days = [rows(3, "a"), rows(10, "b"), rows(2, "c")];
         });
         let col = split(&s, now);
-        assert_eq!(col.empty_today, None);
-        assert_eq!(today(&col).count.as_deref(), Some("1/1"));
-        assert!(today(&col).rows[0].done);
         assert_fits(&col, COLUMN_PX);
+        assert_eq!(counts(&col)[..2], [2, 3]);
+        let wk = sec(&col, "Wkrótce");
+        assert!(wk.rows.len() < 12);
+        assert_eq!(total_of(wk), 12);
+        assert!(col.sections.iter().filter(|s| s.more.is_some()).count() == 1);
     }
 
     #[test]
-    fn row_heights() {
-        let row = |two_lines| Row {
-            title: "x".into(),
-            right: None,
-            done: false,
-            square: false,
-            two_lines,
-        };
-        assert_eq!(row_px(&row(false), false), 32);
-        assert_eq!(row_px(&row(true), false), 56);
-        assert_eq!(row_px(&row(false), true), 40);
-        assert_eq!(row_px(&row(true), true), 68);
-    }
-
-    #[test]
-    fn dzis_refits_after_overdue_joins_an_existing_note() {
-        // Stale note: 384 px, the bottom 176, the top 208. Dziś at one row
-        // (100) and Zaległe at one row and `+N` (124) do not fit, so Zaległe
-        // joins the note, and Dziś then keeps three rows (204 px).
+    fn heavy_load_fits_the_column() {
         let now = sunday();
         let mut s = snap(now, |s| {
-            s.overdue = long_rows(3, "o");
-            let mut dzis = long_rows(1, "a");
-            dzis.extend(rows(4, "a"));
-            s.days = [dzis, rows(8, "b"), rows(8, "c")];
-            s.completed_today.clear();
+            s.overdue = rows(6, "o");
+            s.days = [rows(12, "a"), long_rows(12, "b"), rows(12, "c")];
+            s.upcoming = (0..4)
+                .map(|i| task_on(&format!("u{i}"), "Później", d(2026, 12, 2 + i)))
+                .collect();
         });
         stale(&mut s, now);
-        // A synthetic 404 px column keeps the arithmetic above.
-        let col = build_with_budget(Some(&s), now, 404, false);
-        assert_eq!(col.top_px, 208);
-        assert_eq!(col.overdue, None);
-        assert_eq!(
-            col.note.as_deref(),
-            Some("Zadania: stan na 11:45 · +3 zaległe")
-        );
-        assert_eq!(today(&col).rows.len(), 3);
-        assert_eq!(today(&col).more.as_deref(), Some("+2 więcej"));
-        assert_eq!(total_of(today(&col)), 5);
-        assert_fits(&col, 404);
+        let col = split(&s, now);
+        assert!(col.note.is_some());
+        assert_fits(&col, COLUMN_PX);
+        let totals: Vec<_> = col.sections.iter().map(total_of).collect();
+        assert_eq!(totals, [6, 12, 28]);
+        assert!(col.sections.iter().all(|s| s.more.is_some()));
     }
 
     #[test]
-    fn empty_today_with_tight_overdue_fits() {
-        // A stale note leaves 384 px; the 192 px bottom leaves a 192 px top.
-        // Zaległe's one row and `+N` (124) and the text row (72) make 196, so
-        // Zaległe goes to the note, and the mug (152) then fits.
-        let now = sunday();
-        let mut s = snap(now, |s| {
-            s.overdue = long_rows(4, "o");
-            s.days = [vec![], rows(2, "b"), rows(2, "c")];
-            s.completed_today.clear();
-        });
-        stale(&mut s, now);
-        // A synthetic 404 px column keeps the arithmetic above.
-        let col = build_with_budget(Some(&s), now, 404, false);
-        assert_eq!(col.top_px, 192);
-        assert_eq!(col.empty_today.map(|e| e.mug), Some(true));
-        assert_eq!(col.overdue, None);
-        assert_eq!(
-            col.note.as_deref(),
-            Some("Zadania: stan na 11:45 · +4 zaległe")
-        );
-        assert_fits(&col, 404);
-    }
-
-    #[test]
-    fn overflow_cuts_dzis_from_the_end() {
+    fn extreme_load_leaves_bare_more_lines() {
         let now = sunday();
         let s = snap(now, |s| {
-            s.overdue.clear();
-            s.completed_today.clear();
-            s.days = [rows(9, "a"), rows(2, "b"), rows(2, "c")];
+            s.overdue = rows(5, "o");
+            s.days = [rows(8, "a"), rows(8, "b"), rows(8, "c")];
         });
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        let dzis = today(&col);
-        assert!(!dzis.rows.is_empty() && dzis.rows.len() < 9);
-        assert_eq!(
-            dzis.more.as_deref().unwrap(),
-            more_text(9 - dzis.rows.len())
-        );
-        assert_eq!(day_counts(&col), [2, 2]);
-        assert!(col.days.iter().all(|s| s.more.is_none()));
-    }
-
-    #[test]
-    fn overflow_cuts_the_longest_bottom_day() {
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.days = [rows(1, "a"), rows(9, "b"), rows(1, "c")];
-        });
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        assert!(bottom_px(&col) <= 202);
-        assert_eq!(total_of(&col.days[0]), 9);
-        assert!(col.days[0].rows.len() < 9);
-        assert_eq!(col.days[1].rows.len(), 1);
-        assert!(col.days[1].more.is_none());
-    }
-
-    #[test]
-    fn overflow_hides_completed_rows_first() {
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.overdue.clear();
-            s.days = [rows(10, "a"), rows(1, "b"), rows(1, "c")];
-            s.completed_today = vec![task("z", "Zrobione", TaskKind::Task, None, true)];
-        });
-        let col = split(&s, now);
-        assert!(today(&col).rows.iter().all(|r| !r.done));
-        assert_eq!(today(&col).count.as_deref(), Some("1/11"));
-        assert_eq!(total_of(today(&col)), 11);
-        assert_fits(&col, COLUMN_PX);
+        let col = build_with_budget(Some(&s), now, 180, false);
+        assert_fits(&col, 180);
+        assert_eq!(col.sections.len(), 3);
+        assert!(col.sections.iter().all(|s| s.more.is_some()));
+        assert_eq!(total_of(&col.sections[1]), 8);
+        assert_eq!(total_of(&col.sections[2]), 16);
     }
 
     #[test]
@@ -1148,109 +917,65 @@ mod tests {
         );
     }
 
-    #[test]
-    fn heavy_load_fits_the_column() {
-        let now = sunday();
-        let mut s = snap(now, |s| {
-            s.overdue = rows(6, "o");
-            s.days = [rows(12, "a"), long_rows(12, "b"), rows(12, "c")];
-            s.completed_today = rows(2, "z")
-                .into_iter()
-                .map(|mut r| {
-                    r.completed = true;
-                    r
-                })
-                .collect();
-        });
-        stale(&mut s, now);
-        let col = split(&s, now);
-        assert!(col.note.is_some());
-        assert_fits(&col, COLUMN_PX);
-        assert_eq!(col.days.len(), 2);
-        assert_eq!(total_of(col.overdue.as_ref().unwrap()), 6);
-        assert_eq!(total_of(today(&col)), 14);
-        assert_eq!(total_of(&col.days[0]), 12);
-        assert_eq!(total_of(&col.days[1]), 12);
-        assert!(today(&col).more.is_some());
-        assert!(col.days.iter().all(|d| d.more.is_some()));
+    /// `(title, label)` of a section's rows.
+    fn labelled<'a>(col: &'a TaskColumn, title: &str) -> Vec<(&'a str, Option<&'a str>)> {
+        sec(col, title)
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.right.as_deref()))
+            .collect()
     }
 
     #[test]
-    fn extreme_load_drops_overdue_into_note() {
-        // 200 px: the bottom takes its minimum (two headers and `+N`, 112 px).
-        let now = sunday();
-        let mut s = snap(now, |s| {
-            s.overdue = rows(5, "o");
-            s.days = [rows(8, "a"), rows(8, "b"), rows(8, "c")];
-        });
-        stale(&mut s, now);
-        let col = build_with_budget(Some(&s), now, 200, false);
-        assert_eq!(col.overdue, None);
-        assert_eq!(
-            col.note.as_deref(),
-            Some("Zadania: stan na 11:45 · +5 zaległe")
-        );
-        assert_eq!(bottom_px(&col), 112);
-        assert_fits(&col, 200);
-        assert_eq!(col.days.len(), 2);
-        assert!(
-            col.days
-                .iter()
-                .chain(col.today.as_ref())
-                .all(|d| d.rows.is_empty() && d.more.is_some())
-        );
-        assert_eq!(total_of(today(&col)), 9);
-    }
-
-    #[test]
-    fn shrinking_overdue_comes_before_hiding_dzis_rows() {
-        let now = sunday();
-        let s = snap(now, |s| {
-            s.overdue = rows(5, "o");
-            s.days = [rows(1, "a"), rows(1, "b"), rows(1, "c")];
-            s.completed_today.clear();
-        });
-        // Bottom 128, Zaległe (3 rows + more) 176, Dziś 72: 376 fits exactly.
-        let col = build_with_budget(Some(&s), now, 376, false);
-        assert_eq!(col.overdue.as_ref().unwrap().rows.len(), 3);
-        assert_fits(&col, 376);
-        // At 330 Zaległe shrinks to 1 row + more; Dziś and the days keep theirs.
-        let col = build_with_budget(Some(&s), now, 330, false);
-        let od = col.overdue.as_ref().unwrap();
-        assert_eq!(od.rows.len(), 1);
-        assert_eq!(od.more.as_deref(), Some("+4 więcej"));
-        assert_eq!(od.count.as_deref(), Some("5"));
-        assert_eq!(today(&col).rows.len(), 1);
-        assert_eq!(day_counts(&col), [1, 1]);
-        assert_fits(&col, 330);
-    }
-
-    #[test]
-    fn outage_through_midnight_uses_absolute_headers() {
+    fn outage_rebuilds_the_sections_against_today() {
+        // Fetched Sunday night, drawn Monday morning: Sunday's tasks have
+        // passed, Monday's are Dziś (with times), Tuesday's are jutro.
         let fetched = at(2026, 11, 29, 23, 40);
         let s = sample_twydo(fetched);
-        let now = at(2026, 11, 30, 7, 0);
-        let col = split(&s, now);
-        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["pn. 30.11", "wt. 01.12"]);
-        assert_eq!(col.overdue, None);
-        assert_eq!(col.today, None);
-        assert_eq!(col.empty_today, None);
-        assert_eq!(col.top_px, 0);
+        let col = split(&s, at(2026, 11, 30, 7, 0));
+        assert_eq!(titles(&col), ["Dziś", "Wkrótce"]);
         assert_eq!(col.note.as_deref(), Some("Zadania: stan na 29.11 23:40"));
-        assert!(col.days.iter().all(|d| d.count.is_none() && !d.roomy));
-        assert_eq!(col.days[0].rows[0].title, "Wystawić fakturę");
+        assert_eq!(
+            labelled(&col, "Dziś"),
+            [("Wystawić fakturę", Some("10:00")), ("Zamówić kawę", None)]
+        );
+        assert_eq!(
+            labelled(&col, "Wkrótce"),
+            [("Miesięczny bilans", Some("jutro"))]
+        );
+        assert_eq!(col.coffee, None);
     }
 
     #[test]
-    fn outage_snapshot_from_earlier_day_with_day_still_in_range() {
+    fn outage_leaves_out_overdue_tasks() {
+        // The sample has an overdue task; it may since be done.
         let s = sample_twydo(at(2026, 11, 28, 20, 0));
+        assert!(!s.data.overdue.is_empty());
         let col = split(&s, sunday());
-        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["nd. 29.11", "pn. 30.11"]);
-        assert_eq!(col.today, None);
-        assert_eq!(col.top_px, 0);
+        assert_eq!(titles(&col), ["Dziś", "Wkrótce"]);
         assert_eq!(col.note.as_deref(), Some("Zadania: stan na 28.11 20:00"));
+        assert_eq!(sec(&col, "Dziś").rows.len(), 2);
+    }
+
+    #[test]
+    fn outage_keeps_the_rest_of_the_week() {
+        // The snapshot's next7_days rows still count, labelled against today.
+        let fetched = at(2026, 11, 29, 23, 40);
+        let s = snap(fetched, |s| {
+            s.upcoming = vec![
+                task_on("u1", "Przegląd auta", d(2026, 12, 2)),
+                task_on("u2", "Odnowić domenę", d(2026, 12, 4)),
+            ];
+        });
+        let col = roomy(&s, at(2026, 11, 30, 7, 0));
+        assert_eq!(
+            labelled(&col, "Wkrótce"),
+            [
+                ("Miesięczny bilans", Some("jutro")),
+                ("Przegląd auta", Some("pojutrze")),
+                ("Odnowić domenę", Some("pt. 04.12"))
+            ]
+        );
     }
 
     #[test]
@@ -1260,145 +985,56 @@ mod tests {
             s.days = [rows(3, "a"), long_rows(9, "b"), rows(9, "c")];
         });
         let col = split(&s, at(2026, 11, 30, 7, 0));
-        assert_eq!(col.today, None);
         assert_fits(&col, COLUMN_PX);
-        assert!(col.days[0].rows.iter().all(|r| r.two_lines));
-        assert_eq!(total_of(&col.days[0]), 9);
-        assert_eq!(total_of(&col.days[1]), 9);
-    }
-
-    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, day).unwrap()
-    }
-
-    fn monday() -> DateTime<Tz> {
-        at(2026, 11, 30, 8, 0)
-    }
-
-    fn upcoming_snap(now: DateTime<Tz>, n: usize) -> Stamped<TwydoSnapshot> {
-        snap(now, |s| {
-            s.days[1].clear();
-            s.days[2].clear();
-            s.upcoming = (0..n)
-                .map(|i| {
-                    task_on(
-                        &format!("u{i}"),
-                        &format!("Później {i}"),
-                        d(2026, 12, 4 + i as u32),
-                    )
-                })
-                .collect();
-        })
+        assert!(sec(&col, "Dziś").rows.iter().all(|r| r.two_lines));
+        assert_eq!(total_of(sec(&col, "Dziś")), 9);
+        assert_eq!(total_of(sec(&col, "Wkrótce")), 9);
     }
 
     #[test]
-    fn wkrotce_replaces_two_empty_days() {
-        let now = monday();
-        let s = snap(now, |s| {
-            s.days[1].clear();
-            s.days[2].clear();
-            s.upcoming = vec![
-                task_on("u1", "Przegląd auta", d(2026, 12, 4)),
-                task_on("u2", "Urodziny", d(2026, 12, 15)),
-            ];
-        });
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Wkrótce"]);
-        let sec = &col.days[0];
-        assert!(sec.count.is_none() && !sec.empty && !sec.roomy && sec.more.is_none());
-        let rights: Vec<_> = sec.rows.iter().map(|r| r.right.as_deref()).collect();
-        assert_eq!(rights, [Some("pt. 04.12"), Some("15.12")]);
-    }
-
-    #[test]
-    fn wkrotce_needs_both_days_empty() {
-        let now = monday();
-        let mut s = upcoming_snap(now, 2);
-        s.data.days[2] = rows(1, "c");
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        let titles: Vec<_> = col.days.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Jutro", "Środa"]);
-    }
-
-    #[test]
-    fn no_upcoming_keeps_empty_days() {
-        let now = monday();
-        let s = upcoming_snap(now, 0);
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        assert_eq!(col.days.len(), 2);
-        assert!(col.days.iter().all(|d| d.empty));
-    }
-
-    #[test]
-    fn wkrotce_overflow_counts_hidden() {
-        let now = monday();
-        let s = snap(now, |s| {
-            s.days[1].clear();
-            s.days[2].clear();
-            s.upcoming = (0..10)
-                .map(|i| task_on(&format!("u{i}"), LONG, d(2026, 12, 4 + i)))
-                .collect();
-        });
-        let col = split(&s, now);
-        assert_fits(&col, COLUMN_PX);
-        let sec = &col.days[0];
-        assert!(sec.rows.len() < 10);
-        assert_eq!(total_of(sec), 10);
-        assert_eq!(sec.more.as_deref().unwrap(), more_text(10 - sec.rows.len()));
-    }
-
-    #[test]
-    fn outage_never_uses_wkrotce_or_mug() {
+    fn outage_never_shows_the_mug() {
+        // Nothing left from the render date on, but the snapshot holds an
+        // overdue task that the outage list leaves out.
         let fetched = at(2026, 11, 29, 23, 40);
         let s = snap(fetched, |s| {
             s.days[1].clear();
             s.days[2].clear();
-            s.upcoming = vec![task_on("u1", "Przegląd auta", d(2026, 12, 4))];
         });
-        let col = split(&s, at(2026, 11, 30, 7, 0));
-        assert_fits(&col, COLUMN_PX);
-        assert!(col.days.iter().all(|s| s.title != "Wkrótce"));
-        assert_eq!(col.today, None);
-        assert_eq!(col.empty_today, None);
+        assert!(!s.data.overdue.is_empty());
+        let col = split(&s, at(2026, 12, 1, 7, 0));
+        assert!(col.sections.is_empty(), "{:?}", titles(&col));
+        assert_eq!(col.coffee, None);
+        assert_eq!(col.note.as_deref(), Some("Zadania: stan na 29.11 23:40"));
     }
 
     #[test]
     fn cold_start_shows_no_data() {
         let col = build_tasks(None, sunday(), false);
         assert_eq!(col.note.as_deref(), Some("Zadania: brak danych"));
-        assert_eq!(col.overdue, None);
-        assert_eq!(col.today, None);
-        assert_eq!(col.top_px, 0);
-        assert!(col.days.is_empty());
+        assert!(col.sections.is_empty());
+        assert_eq!(col.coffee, None);
     }
+
     #[test]
     fn overdue_pill_label_is_measured_in_its_own_style() {
         for full in [false, true] {
             let width = if full { FULL_W } else { SPLIT_W };
-            let pill = width
-                - ROOMY_BOX
-                - GAP
-                - (GAP + PILL_PAD + text_width("pt", PILL_FONT, PILL_WEIGHT));
-            assert_eq!(title_width(full, true, Some("pt"), true), pill);
-            let plain = width
-                - ROOMY_BOX
-                - GAP
-                - (GAP + LABEL_PAD + text_width("pt", LABEL_FONT, LABEL_WEIGHT));
-            assert_eq!(title_width(full, true, Some("pt"), false), plain);
+            let pill =
+                width - BOX - GAP - (GAP + PILL_PAD + text_width("pt", PILL_FONT, PILL_WEIGHT));
+            assert_eq!(title_width(full, Some("pt"), true, false), pill);
+            let plain =
+                width - BOX - GAP - (GAP + LABEL_PAD + text_width("pt", LABEL_FONT, LABEL_WEIGHT));
+            assert_eq!(title_width(full, Some("pt"), false, false), plain);
         }
         // An overdue row's lines come from the pill's width: find a title whose
         // line count differs between the two label styles, then build it.
         let now = sunday();
         let mut s = sample_twydo(now);
-        let right = split(&s, now).overdue.unwrap().rows[0].right.clone();
-        assert_eq!(right.as_deref(), Some("pt"));
+        let col = split(&s, now);
+        assert_eq!(col.sections[0].rows[0].right.as_deref(), Some("2 dni temu"));
         let (pill, plain) = (
-            title_width(false, true, Some("pt"), true),
-            title_width(false, true, Some("pt"), false),
+            title_width(false, Some("2 dni temu"), true, false),
+            title_width(false, Some("2 dni temu"), false, false),
         );
         let words = [
             "a", "i", "z", "do", "na", "co", "tym", "pana", "pieca", "sprawie",
@@ -1413,11 +1049,11 @@ mod tests {
                 }
                 t
             })
-            .find(|t| lines(t, ROOMY_FONT, pill) != lines(t, ROOMY_FONT, plain))
+            .find(|t| lines(t, TITLE_FONT, pill) != lines(t, TITLE_FONT, plain))
             .expect("a title between the two widths");
         s.data.overdue[0].title = title.clone();
-        let r = split(&s, now).overdue.unwrap().rows[0].clone();
+        let r = split(&s, now).sections[0].rows[0].clone();
         assert_eq!(r.title, title);
-        assert_eq!(r.two_lines, lines(&title, ROOMY_FONT, pill) == 2, "{title}");
+        assert_eq!(r.two_lines, lines(&title, TITLE_FONT, pill) == 2, "{title}");
     }
 }

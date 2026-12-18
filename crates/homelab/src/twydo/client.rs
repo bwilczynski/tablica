@@ -13,8 +13,10 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
 use super::{TwydoError, TwydoSnapshot, ViewsGetResult, assemble};
 
-/// The one view fetched, as request id 1.
-const VIEW: &str = "dashboard";
+/// The one view fetched, as request id 1: Twydo's Next 7 Days, as its sidebar
+/// shows it. Added after Twydo 0.8.0, within protocol 6.
+const VIEW: &str = "next_days";
+const DAYS: u32 = 7;
 
 /// The Twydo protocol generation this client speaks (Twydo 0.8). The gateway closes a
 /// socket opened for another generation with code 4006 before forwarding anything.
@@ -23,7 +25,8 @@ const GENERATION: u32 = 6;
 const RELOAD: u16 = 4006;
 
 const MISMATCH: &str = "twydo protocol mismatch: tablica speaks protocol 6 (Twydo 0.8)";
-const TOO_OLD: &str = "twydo too old: needs protocol 6 (Twydo 0.8)";
+const TOO_OLD: &str =
+    "twydo too old: needs protocol 6 with the next_days view (Twydo newer than 0.8.0)";
 
 /// `http(s)://host[:port][/base]` to `ws(s)://host[:port][/base]/ws?generation=N`.
 fn ws_url(url: &str) -> Result<String, TwydoError> {
@@ -38,7 +41,7 @@ fn ws_url(url: &str) -> Result<String, TwydoError> {
     Ok(format!("{rest}/ws?generation={GENERATION}"))
 }
 
-/// Read the `dashboard` view. The whole call is bounded by `timeout`.
+/// Read the Next 7 Days view. The whole call is bounded by `timeout`.
 pub async fn fetch_snapshot(
     url: &str,
     key: &str,
@@ -67,7 +70,7 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
         "jsonrpc": "2.0",
         "id": 1,
         "method": "views.get",
-        "params": { "view": VIEW },
+        "params": { "view": VIEW, "days": DAYS },
     });
     if let Err(e) = socket.send(Message::text(frame.to_string())).await {
         // A gateway of another generation closes without reading: report its close frame.
@@ -142,7 +145,7 @@ fn refusal(error: &Value) -> TwydoError {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         })
         .map(str::to_owned);
-    // A stack from before the dashboard view refuses it with kind "invalid" (an old
+    // A stack from before the next_days view refuses it with kind "invalid" (an old
     // daemon: "unknown view"; an old gateway: "invalid views.get params"). A mixed
     // stack may instead surface as a closed connection; generic closes are not
     // mapped to this version error.
@@ -216,7 +219,7 @@ pub mod fake_gateway {
     /// How one connection is answered.
     #[derive(Clone)]
     pub enum Conn {
-        /// Answer each `views.get` with `result` of its view name (`dashboard`).
+        /// Answer each `views.get` with `result` of its view name (`next_days`).
         Views(HashMap<&'static str, Value>),
         /// Answer request id 1 with this JSON-RPC `error` object and nothing else.
         Refuse(Value),
@@ -339,14 +342,14 @@ pub mod fake_gateway {
         })
     }
 
-    /// A `dashboard` view at `revision` with a single task `t1` due today.
+    /// A Next 7 Days view at `revision` with a single task `t1` due today.
     pub fn coherent(revision: u64) -> Conn {
         let row = json!({
             "uid": "t1", "title": "Buy milk", "depth": 0,
             "due": null, "completed": false,
         });
         Conn::Views(HashMap::from([(
-            "dashboard",
+            "next_days",
             view(
                 revision,
                 "2026-11-29",
@@ -368,7 +371,7 @@ mod tests {
     const LONG: Duration = Duration::from_secs(5);
 
     #[tokio::test]
-    async fn sends_one_dashboard_request() {
+    async fn sends_one_next_7_days_request() {
         let (url, rec) = fake::start(Script(vec![fake::coherent(7)])).await;
         let snap = fetch_snapshot(&url, "sekret", LONG).await.unwrap();
         assert_eq!(snap.days[0].len(), 1);
@@ -386,10 +389,11 @@ mod tests {
                 (
                     r["id"].as_u64().unwrap(),
                     r["params"]["view"].as_str().unwrap(),
+                    r["params"]["days"].as_u64().unwrap(),
                 )
             })
             .collect();
-        assert_eq!(views, [(1, "dashboard")]);
+        assert_eq!(views, [(1, "next_days", 7)]);
     }
 
     #[tokio::test]
@@ -400,7 +404,7 @@ mod tests {
             "due_date": "2026-12-03",
         });
         let conn = Conn::Views(std::collections::HashMap::from([(
-            "dashboard",
+            "next_days",
             fake::view(
                 7,
                 "2026-11-29",
@@ -427,7 +431,7 @@ mod tests {
               "subtasks": null },
         ]);
         let conn = Conn::Views(std::collections::HashMap::from([(
-            "dashboard",
+            "next_days",
             fake::view(7, "2026-11-29", json!([{ "group": "today", "rows": rows }])),
         )]));
         let (url, _) = fake::start(Script(vec![conn])).await;
@@ -436,8 +440,9 @@ mod tests {
         assert_eq!(kinds, [TaskKind::Project, TaskKind::Task]);
     }
 
-    /// A 0.7 gateway ignores `?generation=` and answers with protocol 5 rows, which
-    /// carry `kind`; that reply is refused rather than drawn without its kinds.
+    /// A defensive check: rows that carry `kind` are protocol 5, refused rather than
+    /// drawn without their kinds. A real 0.7 gateway refuses `next_days` before
+    /// sending rows; that path is `old_gateway_is_reported_as_too_old`.
     #[tokio::test]
     async fn protocol_5_reply_is_reported_as_too_old() {
         let row = json!({
@@ -445,7 +450,7 @@ mod tests {
             "kind": "Checklist", "due": null, "completed": false,
         });
         let conn = Conn::Views(std::collections::HashMap::from([(
-            "dashboard",
+            "next_days",
             fake::view(
                 7,
                 "2026-11-29",

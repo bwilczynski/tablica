@@ -10,15 +10,13 @@ pub const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 pub const OVERDUE_HEADER: &str = "Zaległe";
 pub const TODAY_HEADER: &str = "Dziś";
 pub const UPCOMING_HEADER: &str = "Wkrótce";
-pub const TOMORROW_HEADER: &str = "Jutro";
-/// Shown by the template for a day without tasks.
-#[allow(dead_code)] // rendered by the template, not by Rust
-pub const EMPTY_DAY: &str = "—";
-/// Shown under the mug, or alone, when Dziś has nothing on it.
+/// Shown under the mug, when nothing is overdue or due this week.
 pub const EMPTY_TODAY: &str = "Możesz iść na kawę.";
 pub const TASKS_NO_DATA: &str = "Zadania: brak danych";
 pub const DUE_TODAY: &str = "dziś";
 pub const DUE_YESTERDAY: &str = "wczoraj";
+pub const DUE_TOMORROW: &str = "jutro";
+pub const DUE_DAY_AFTER: &str = "pojutrze";
 
 const WEEKDAYS_LONG: [&str; 7] = [
     "Poniedziałek",
@@ -77,23 +75,23 @@ pub fn abs_header(d: NaiveDate) -> String {
     format!("{}. {}", weekday_short2(d), dd_mm(d))
 }
 
-/// "pt. 04.12" within the coming week, else "15.12".
-pub fn upcoming_date(d: NaiveDate, today: NaiveDate) -> String {
-    if (d - today).num_days() < 7 {
-        abs_header(d)
-    } else {
-        dd_mm(d)
+/// A coming day: "jutro", "pojutrze", then "cz. 03.12".
+pub fn relative_day(d: NaiveDate, today: NaiveDate) -> String {
+    match (d - today).num_days() {
+        1 => DUE_TOMORROW.to_string(),
+        2 => DUE_DAY_AFTER.to_string(),
+        _ => abs_header(d),
     }
+}
+
+/// "2 dni temu"; every count from 2 takes "dni".
+pub fn days_ago(n: i64) -> String {
+    format!("{n} dni temu")
 }
 
 /// "+2 więcej"
 pub fn more(n: usize) -> String {
     format!("+{n} więcej")
-}
-
-/// "+3 zaległe"
-pub fn overdue_more(n: usize) -> String {
-    format!("+{n} zaległe")
 }
 
 /// "09:00"
@@ -347,12 +345,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upcoming_date_forms() {
+    fn relative_day_forms() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
         let on = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
-        assert_eq!(upcoming_date(on(4), today), "pt. 04.12");
-        assert_eq!(upcoming_date(on(6), today), "nd. 06.12");
-        assert_eq!(upcoming_date(on(7), today), "07.12");
-        assert_eq!(upcoming_date(on(15), today), "15.12");
+        assert_eq!(relative_day(on(1), today), "jutro");
+        assert_eq!(relative_day(on(2), today), "pojutrze");
+        assert_eq!(relative_day(on(3), today), "cz. 03.12");
+        assert_eq!(relative_day(on(6), today), "nd. 06.12");
+    }
+
+    #[test]
+    fn days_ago_forms() {
+        assert_eq!(days_ago(2), "2 dni temu");
+        assert_eq!(days_ago(6), "6 dni temu");
     }
 }

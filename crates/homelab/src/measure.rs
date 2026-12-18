@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use skrifa::instance::{LocationRef, Size};
-use skrifa::{FontRef, MetadataProvider};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 /// Share of the line width kept free, so a title that nearly fills the line
 /// is treated as wrapping.
@@ -14,9 +14,25 @@ static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
     FontRef::new(include_bytes!("../../../assets/fonts/Inter.ttf")).expect("Inter.ttf parses")
 });
 
-/// Sum of Inter advance widths at `font_px` and the given `wght`. The optical
-/// size follows the font size, as the renderer sets it: Inter's `opsz` axis
-/// (14 to 32) draws larger text tighter.
+/// Inter's tabular digits (`zero.tf` to `nine.tf`): the template sets
+/// `font-variant-numeric: tabular-nums`, so every digit is drawn this wide.
+static TABULAR_DIGITS: LazyLock<[Option<GlyphId>; 10]> = LazyLock::new(|| {
+    const NAMES: [&str; 10] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    let names = FONT.glyph_names();
+    NAMES.map(|n| {
+        let tf = format!("{n}.tf");
+        names
+            .iter()
+            .find(|(_, name)| name.as_str() == tf)
+            .map(|(g, _)| g)
+    })
+});
+
+/// Sum of Inter advance widths at `font_px` and the given `wght`, digits as
+/// tabular figures. The optical size follows the font size, as the renderer
+/// sets it: Inter's `opsz` axis (14 to 32) draws larger text tighter.
 pub(crate) fn text_width(s: &str, font_px: f32, weight: f32) -> f32 {
     let font = &*FONT;
     let location = font
@@ -25,10 +41,12 @@ pub(crate) fn text_width(s: &str, font_px: f32, weight: f32) -> f32 {
     let metrics = font.glyph_metrics(Size::new(font_px), LocationRef::from(&location));
     let charmap = font.charmap();
     let fallback = charmap.map('0');
+    let digits = &*TABULAR_DIGITS;
     s.chars()
         .map(|c| {
-            charmap
-                .map(c)
+            c.to_digit(10)
+                .and_then(|d| digits[d as usize])
+                .or_else(|| charmap.map(c))
                 .or(fallback)
                 .and_then(|g| metrics.advance_width(g))
                 .unwrap_or(0.0)
@@ -80,6 +98,20 @@ mod tests {
         let small = text_width("Zamówić kawę", 14.0, 400.0) / 14.0;
         let large = text_width("Zamówić kawę", 23.0, 400.0) / 23.0;
         assert!(large < small * 0.97, "{small} vs {large} per px");
+    }
+
+    #[test]
+    fn digits_are_tabular() {
+        // The template draws tabular figures: every digit as wide as `0`'s
+        // tabular form, wider than the proportional `1`.
+        let one = text_width("1111111111", 21.0, 400.0);
+        let zero = text_width("0000000000", 21.0, 400.0);
+        assert_eq!(one, zero);
+        assert!(
+            text_width("1", 21.0, 400.0) > 13.0,
+            "{}",
+            text_width("1", 21.0, 400.0)
+        );
     }
 
     #[test]

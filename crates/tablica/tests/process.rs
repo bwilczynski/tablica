@@ -166,7 +166,7 @@ async fn trace_logging_never_shows_the_bearer_or_task_titles() {
     });
     let today = "2026-11-29";
     let views = Conn::Views(HashMap::from([(
-        "dashboard",
+        "next_days",
         fake::view(1, today, json!([{ "group": "today", "rows": [row] }])),
     )]));
     let (url, rec) = fake::start(Script(vec![views])).await;
