@@ -79,7 +79,8 @@ pub fn sample_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
     }
 }
 
-/// The mockup's healthy site: Internet 1 at 13 ms, Internet 2 idle, 21 clients,
+/// The mockup's healthy site: Internet 1 at 13 ms, Internet 2 idle, 3 APs and 17 Wi-Fi
+/// clients, 2 switches and 9 wired clients, 5/5 devices,
 /// 3 alarms and no firmware updates.
 pub fn calm_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
     let wan = |name: &str| WanState {
@@ -92,26 +93,34 @@ pub fn calm_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
         availability: None,
         availability_period_s: None,
         outages_24h: 0,
+        uptime_s: None,
     };
     let mut primary = wan("Internet 1");
     primary.latency_ms = Some(13);
-    primary.availability = Some(99.9);
+    primary.availability = Some(99.98);
     primary.availability_period_s = Some(86400);
+    primary.uptime_s = Some(1_036_800);
     let mut spare = wan("Internet 2");
     spare.idle = true;
     spare.connected = false;
     Stamped {
         data: UnifiSnapshot {
             wans: vec![primary, spare],
-            devices: DevicesState::new(Level::Ok),
+            devices: DevicesState {
+                online: Some(5),
+                total: Some(5),
+                ..DevicesState::new(Level::Ok)
+            },
             wifi: WifiState {
                 level: Level::Ok,
-                clients: Some(14),
+                access_points: 3,
+                clients: Some(17),
                 poor_clients: vec![],
             },
             wired: WiredState {
                 level: Level::Ok,
-                clients: Some(7),
+                switches: 2,
+                clients: Some(9),
             },
             alarms: Some(3),
             updates: Some(0),

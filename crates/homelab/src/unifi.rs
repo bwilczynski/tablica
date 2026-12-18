@@ -45,6 +45,9 @@ pub struct WanState {
     pub availability: Option<f64>,
     pub availability_period_s: Option<i64>,
     pub outages_24h: usize,
+    /// Seconds connected; `None` when the link is down or unreported.
+    #[serde(default)]
+    pub uptime_s: Option<i64>,
 }
 
 /// Devices that are not connected, by what the owner can do about them.
@@ -57,6 +60,11 @@ pub struct DevicesState {
     pub pending: Vec<String>,
     /// Upgrading, provisioning or adopting: settles on its own.
     pub in_progress: Vec<InProgress>,
+    /// Devices online; `None` when the area is missing.
+    #[serde(default)]
+    pub online: Option<usize>,
+    #[serde(default)]
+    pub total: Option<usize>,
 }
 
 impl DevicesState {
@@ -66,6 +74,8 @@ impl DevicesState {
             offline: Vec::new(),
             pending: Vec::new(),
             in_progress: Vec::new(),
+            online: None,
+            total: None,
         }
     }
 }
@@ -85,6 +95,8 @@ pub(crate) const UPGRADING: &str = "upgrading";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WifiState {
     pub level: Level,
+    #[serde(default)]
+    pub access_points: usize,
     pub clients: Option<usize>,
     pub poor_clients: Vec<String>,
 }
@@ -92,6 +104,8 @@ pub struct WifiState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WiredState {
     pub level: Level,
+    #[serde(default)]
+    pub switches: usize,
     pub clients: Option<usize>,
 }
 
@@ -115,11 +129,13 @@ pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapsh
         devices: DevicesState::new(Level::Unknown),
         wifi: WifiState {
             level: Level::Unknown,
+            access_points: 0,
             clients: None,
             poor_clients: Vec::new(),
         },
         wired: WiredState {
             level: Level::Unknown,
+            switches: 0,
             clients: None,
         },
         alarms: None,
@@ -138,8 +154,11 @@ pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapsh
                 availability: wan.availability,
                 availability_period_s: wan.availability_period,
                 outages_24h: outages_24h.len(),
+                uptime_s: wan.uptime,
             }),
             StatusArea::Devices {
+                online,
+                total,
                 offline,
                 transitioning,
                 ..
@@ -148,6 +167,8 @@ pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapsh
                     transitioning.iter().partition(|t| t.state == PENDING);
                 snap.devices = DevicesState {
                     level,
+                    online: Some(*online),
+                    total: Some(*total),
                     offline: offline.iter().map(|d| d.name.clone()).collect(),
                     pending: pending.iter().map(|t| t.device.name.clone()).collect(),
                     in_progress: in_progress
@@ -160,19 +181,22 @@ pub fn map_status(status: &SiteStatus, fetched_at: DateTime<Utc>) -> UnifiSnapsh
                 };
             }
             StatusArea::Wifi {
+                access_points,
                 clients,
                 poor_clients,
                 ..
             } => {
                 snap.wifi = WifiState {
                     level,
+                    access_points: *access_points,
                     clients: *clients,
                     poor_clients: poor_clients.iter().map(|c| c.name.clone()).collect(),
                 };
             }
-            StatusArea::Wired { clients, .. } => {
+            StatusArea::Wired { switches, clients } => {
                 snap.wired = WiredState {
                     level,
+                    switches: *switches,
                     clients: *clients,
                 };
             }
@@ -338,11 +362,58 @@ mod tests {
         assert_eq!(s.wans[0].outages_24h, 0);
         assert!(s.wans[1].idle && s.wans[1].connected);
         assert_eq!(s.wans[1].level, Level::Ok);
-        assert_eq!(s.devices, DevicesState::new(Level::Ok));
+        assert_eq!(
+            s.devices,
+            DevicesState {
+                online: Some(7),
+                total: Some(7),
+                ..DevicesState::new(Level::Ok)
+            }
+        );
         assert_eq!(s.wifi.clients, Some(14));
         assert_eq!(s.wired.clients, Some(7));
         assert_eq!(s.alarms, Some(3));
         assert_eq!(s.updates, Some(0));
+    }
+
+    #[test]
+    fn maps_counts_and_wan_uptime() {
+        let mut st = calm();
+        if let StatusArea::Wan { wan, .. } = &mut st.rows[0].area {
+            wan.uptime = Some(1_036_800);
+        }
+        st.rows[2].area = StatusArea::Devices {
+            online: 5,
+            total: 5,
+            offline: vec![],
+            transitioning: vec![],
+        };
+        st.rows[3].area = StatusArea::Wifi {
+            access_points: 3,
+            clients: Some(17),
+            poor_clients: vec![],
+        };
+        st.rows[4].area = StatusArea::Wired {
+            switches: 2,
+            clients: Some(9),
+        };
+        let s = map_status(&st, now());
+        assert_eq!(s.wans[0].uptime_s, Some(1_036_800));
+        assert_eq!(s.wans[1].uptime_s, None);
+        assert_eq!((s.wifi.access_points, s.wifi.clients), (3, Some(17)));
+        assert_eq!((s.wired.switches, s.wired.clients), (2, Some(9)));
+        assert_eq!((s.devices.online, s.devices.total), (Some(5), Some(5)));
+        let missing = map_status(
+            &SiteStatus {
+                controller: None,
+                rows: vec![],
+            },
+            now(),
+        );
+        assert_eq!(
+            (missing.devices.online, missing.devices.total),
+            (None, None)
+        );
     }
 
     #[test]

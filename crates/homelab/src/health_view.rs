@@ -798,7 +798,7 @@ mod tests {
             rows(&col),
             [
                 ("Internet", "13 ms"),
-                ("Sieć", "21 klientów"),
+                ("Sieć", "26 klientów"),
                 ("NAS", "21/21"),
                 ("Dysk", "73%"),
                 ("Alarmy", "3"),
@@ -818,7 +818,7 @@ mod tests {
             rows(&col),
             [
                 ("Internet", "13 ms"),
-                ("Sieć", "21 klientów"),
+                ("Sieć", "26 klientów"),
                 ("Aktualizacje", "1"),
                 ("Alarmy", "3"),
             ]
@@ -1254,7 +1254,7 @@ mod tests {
             (
                 "⚠",
                 "Sieć",
-                "21 klientów",
+                "26 klientów",
                 Some("1 aktualizuje · 2 w konfiguracji · 2 słabe Wi-Fi")
             )
         );
@@ -1272,7 +1272,7 @@ mod tests {
         let mut u = calm_unifi(now());
         u.data.wired.level = Level::Info;
         let col = build_right(&inputs(ok(&u), None));
-        assert_eq!(marked(&col)[1], ("⚠", "Sieć", "21 klientów", None));
+        assert_eq!(marked(&col)[1], ("⚠", "Sieć", "26 klientów", None));
         assert_eq!(chips(&problem_with_unifi(&u))[1], "⚠ Sieć");
     }
 
