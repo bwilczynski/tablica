@@ -115,6 +115,9 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
     };
     // Best effort: the snapshot is already complete.
     let _ = socket.close(None).await;
+    if reply.is_protocol_5() {
+        return Err(TwydoError::Protocol(TOO_OLD));
+    }
 
     Ok(assemble(reply))
 }
@@ -431,6 +434,27 @@ mod tests {
         let snap = fetch_snapshot(&url, "k", LONG).await.unwrap();
         let kinds: Vec<_> = snap.days[0].iter().map(|r| r.kind).collect();
         assert_eq!(kinds, [TaskKind::Project, TaskKind::Task]);
+    }
+
+    /// A 0.7 gateway ignores `?generation=` and answers with protocol 5 rows, which
+    /// carry `kind`; that reply is refused rather than drawn without its kinds.
+    #[tokio::test]
+    async fn protocol_5_reply_is_reported_as_too_old() {
+        let row = json!({
+            "uid": "c", "title": "Packing", "depth": 0,
+            "kind": "Checklist", "due": null, "completed": false,
+        });
+        let conn = Conn::Views(std::collections::HashMap::from([(
+            "dashboard",
+            fake::view(
+                7,
+                "2026-11-29",
+                json!([{ "group": "today", "rows": [row] }]),
+            ),
+        )]));
+        let (url, _) = fake::start(Script(vec![conn])).await;
+        let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
+        assert_eq!(err, TwydoError::Protocol(TOO_OLD));
     }
 
     #[tokio::test]

@@ -162,7 +162,7 @@ async fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 async fn trace_logging_never_shows_the_bearer_or_task_titles() {
     let row = json!({
         "uid": "t1", "title": TITLE, "depth": 0,
-        "kind": "Task", "due": null, "completed": false,
+        "due": null, "completed": false,
     });
     let today = "2026-11-29";
     let views = Conn::Views(HashMap::from([(

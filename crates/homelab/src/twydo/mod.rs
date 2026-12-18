@@ -60,6 +60,14 @@ impl ViewsGetResult {
     fn today(&self) -> NaiveDate {
         self.today.unwrap_or_else(|| self.now.date_naive())
     }
+
+    /// A protocol 5 reply, as a 0.7 gateway (which ignores `?generation=`) sends.
+    pub(crate) fn is_protocol_5(&self) -> bool {
+        self.sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .any(|r| r.kind.is_some())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -84,6 +92,9 @@ pub(crate) struct ViewRow {
     /// Absent or null for a task without subtasks.
     #[serde(default)]
     pub subtasks: Option<SubtaskCount>,
+    /// Only protocol 5 rows carry a kind: its presence marks a Twydo older than 0.8.
+    #[serde(default)]
+    pub kind: Option<serde::de::IgnoredAny>,
 }
 
 /// A row's subtasks; only whether there are any is shown.
@@ -221,6 +232,7 @@ mod tests {
             completed: false,
             due_date: None,
             subtasks: None,
+            kind: None,
         }
     }
 
