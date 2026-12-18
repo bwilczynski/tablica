@@ -172,10 +172,10 @@ dashboard shows a placeholder. Its caches are in memory, so a restart starts wit
 empty screen until the first polls land.
 
 <a id="twydo-pairing"></a>
-**Twydo version.** This version needs Twydo protocol 5 (the `dashboard` view), in both
-the daemon and the gateway. Upgrade Twydo's daemon and gateway before upgrading tablica; an
-older Twydo stops tasks from loading (they go stale, and the error shows in the logs and
-diagnostics).
+**Twydo version.** This version needs Twydo 0.8 (protocol 6), in both the daemon and the
+gateway. Upgrade Twydo and tablica together: a Twydo of another protocol generation stops
+tasks from loading (they go stale, and a "twydo protocol mismatch" or "twydo too old" error
+shows in the logs and diagnostics). A task with subtasks is drawn with a square box.
 
 **Twydo pairing.** The tasks need a display key from the Twydo gateway, once:
 

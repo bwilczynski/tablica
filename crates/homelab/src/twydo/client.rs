@@ -9,13 +9,23 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
 use super::{TwydoError, TwydoSnapshot, ViewsGetResult, assemble};
 
 /// The one view fetched, as request id 1.
 const VIEW: &str = "dashboard";
 
-/// `http(s)://host[:port][/base]` to `ws(s)://host[:port][/base]/ws`.
+/// The Twydo protocol generation this client speaks (Twydo 0.8). The gateway closes a
+/// socket opened for another generation with code 4006 before forwarding anything.
+const GENERATION: u32 = 6;
+/// Close code of a gateway whose generation differs from the requested one.
+const RELOAD: u16 = 4006;
+
+const MISMATCH: &str = "twydo protocol mismatch: tablica speaks protocol 6 (Twydo 0.8)";
+const TOO_OLD: &str = "twydo too old: needs protocol 6 (Twydo 0.8)";
+
+/// `http(s)://host[:port][/base]` to `ws(s)://host[:port][/base]/ws?generation=N`.
 fn ws_url(url: &str) -> Result<String, TwydoError> {
     let url = url.trim_end_matches('/');
     let rest = if let Some(r) = url.strip_prefix("https://") {
@@ -25,7 +35,7 @@ fn ws_url(url: &str) -> Result<String, TwydoError> {
     } else {
         return Err(TwydoError::Connect("unsupported url scheme".into()));
     };
-    Ok(format!("{rest}/ws"))
+    Ok(format!("{rest}/ws?generation={GENERATION}"))
 }
 
 /// Read the `dashboard` view. The whole call is bounded by `timeout`.
@@ -59,10 +69,15 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
         "method": "views.get",
         "params": { "view": VIEW },
     });
-    socket
-        .send(Message::text(frame.to_string()))
-        .await
-        .map_err(|e| TwydoError::Connect(e.to_string()))?;
+    if let Err(e) = socket.send(Message::text(frame.to_string())).await {
+        // A gateway of another generation closes without reading: report its close frame.
+        while let Some(Ok(msg)) = socket.next().await {
+            if let Message::Close(frame) = msg {
+                return Err(closed(frame.as_ref()));
+            }
+        }
+        return Err(TwydoError::Connect(e.to_string()));
+    }
 
     let reply = loop {
         let msg = socket
@@ -94,7 +109,7 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
                     .await
                     .map_err(|e| TwydoError::Connect(e.to_string()))?;
             }
-            Message::Close(_) => return Err(TwydoError::Protocol("connection closed early")),
+            Message::Close(frame) => return Err(closed(frame.as_ref())),
             _ => {}
         }
     };
@@ -102,6 +117,14 @@ async fn fetch_once(ws_url: &str, key: &str) -> Result<TwydoSnapshot, TwydoError
     let _ = socket.close(None).await;
 
     Ok(assemble(reply))
+}
+
+/// A close before the reply: 4006 means the gateway speaks another protocol generation.
+fn closed(frame: Option<&CloseFrame>) -> TwydoError {
+    match frame {
+        Some(f) if u16::from(f.code) == RELOAD => TwydoError::Protocol(MISMATCH),
+        _ => TwydoError::Protocol("connection closed early"),
+    }
 }
 
 /// A JSON-RPC `error` object as an error: its code and `data.kind`, never its
@@ -116,12 +139,12 @@ fn refusal(error: &Value) -> TwydoError {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         })
         .map(str::to_owned);
-    // A matched old stack refuses the dashboard view with kind "invalid" (an old
+    // A stack from before the dashboard view refuses it with kind "invalid" (an old
     // daemon: "unknown view"; an old gateway: "invalid views.get params"). A mixed
     // stack may instead surface as a closed connection; generic closes are not
     // mapped to this version error.
     if kind.as_deref() == Some("invalid") {
-        return TwydoError::Protocol("twydo too old: needs the dashboard view (protocol 5)");
+        return TwydoError::Protocol(TOO_OLD);
     }
     TwydoError::Rpc {
         code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
@@ -184,6 +207,8 @@ pub mod fake_gateway {
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
     /// How one connection is answered.
     #[derive(Clone)]
@@ -194,6 +219,8 @@ pub mod fake_gateway {
         Refuse(Value),
         /// Accept the connection, read requests, never answer.
         Silent,
+        /// Close at once with 4006, as a gateway of another protocol generation does.
+        Reload,
     }
 
     /// Scripts per accepted connection, in order; the last one repeats.
@@ -204,6 +231,8 @@ pub mod fake_gateway {
     pub struct Recorded {
         /// Handshake headers of each connection, names lowercased.
         pub headers: Vec<HashMap<String, String>>,
+        /// Handshake query string of each connection (`generation=6`).
+        pub queries: Vec<String>,
         /// Every request frame received, across connections.
         pub requests: Vec<Value>,
     }
@@ -244,12 +273,29 @@ pub mod fake_gateway {
                     )
                 })
                 .collect();
-            rec.lock().unwrap().headers.push(headers);
+            let mut rec = rec.lock().unwrap();
+            rec.headers.push(headers);
+            rec.queries
+                .push(req.uri().query().unwrap_or_default().to_owned());
             Ok(resp)
         };
         let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, callback).await else {
             return;
         };
+        // Like the real gateway: another or no generation is closed before any request.
+        let query = recorded.lock().unwrap().queries.last().cloned();
+        let generation = format!("generation={}", super::GENERATION);
+        let matched = query.is_some_and(|q| q.split('&').any(|kv| kv == generation));
+        if matches!(conn, Conn::Reload) || !matched {
+            let _ = ws
+                .close(Some(CloseFrame {
+                    code: CloseCode::Library(4006),
+                    reason: "reload: Twydo was updated".into(),
+                }))
+                .await;
+            while let Some(Ok(_)) = ws.next().await {}
+            return;
+        }
         while let Some(Ok(msg)) = ws.next().await {
             let Message::Text(text) = msg else { continue };
             let Ok(req) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -258,7 +304,7 @@ pub mod fake_gateway {
             recorded.lock().unwrap().requests.push(req.clone());
             let id = req["id"].clone();
             let reply = match &conn {
-                Conn::Silent => continue,
+                Conn::Silent | Conn::Reload => continue,
                 Conn::Refuse(error) => {
                     if id != json!(1) {
                         continue;
@@ -294,7 +340,7 @@ pub mod fake_gateway {
     pub fn coherent(revision: u64) -> Conn {
         let row = json!({
             "uid": "t1", "title": "Buy milk", "depth": 0,
-            "kind": "Task", "due": null, "completed": false,
+            "due": null, "completed": false,
         });
         Conn::Views(HashMap::from([(
             "dashboard",
@@ -311,6 +357,7 @@ pub mod fake_gateway {
 mod tests {
     use super::fake_gateway::{self as fake, Conn, Script};
     use super::*;
+    use crate::twydo::TaskKind;
     use serde_json::json;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -326,6 +373,7 @@ mod tests {
 
         let rec = rec.lock().unwrap();
         assert_eq!(rec.headers[0]["authorization"], "Bearer sekret");
+        assert_eq!(rec.queries, ["generation=6"]);
         let views: Vec<_> = rec
             .requests
             .iter()
@@ -345,7 +393,7 @@ mod tests {
     async fn upcoming_rows_keep_their_due_date_over_the_wire() {
         let row = json!({
             "uid": "t2", "title": "Pay rent", "depth": 0,
-            "kind": "Task", "due": null, "completed": false,
+            "due": null, "completed": false,
             "due_date": "2026-12-03",
         });
         let conn = Conn::Views(std::collections::HashMap::from([(
@@ -366,6 +414,33 @@ mod tests {
         );
     }
 
+    /// Protocol 6 rows carry no `kind`; a task with subtasks is drawn like a project.
+    #[tokio::test]
+    async fn task_with_subtasks_is_a_project() {
+        let rows = json!([
+            { "uid": "p", "title": "Trip", "depth": 0, "due": null, "completed": false,
+              "subtasks": { "done": 1, "total": 3 } },
+            { "uid": "t", "title": "Milk", "depth": 0, "due": null, "completed": false,
+              "subtasks": null },
+        ]);
+        let conn = Conn::Views(std::collections::HashMap::from([(
+            "dashboard",
+            fake::view(7, "2026-11-29", json!([{ "group": "today", "rows": rows }])),
+        )]));
+        let (url, _) = fake::start(Script(vec![conn])).await;
+        let snap = fetch_snapshot(&url, "k", LONG).await.unwrap();
+        let kinds: Vec<_> = snap.days[0].iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, [TaskKind::Project, TaskKind::Task]);
+    }
+
+    #[tokio::test]
+    async fn other_generation_is_reported_as_mismatch() {
+        let (url, _) = fake::start(Script(vec![Conn::Reload])).await;
+        let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
+        assert_eq!(err, TwydoError::Protocol(MISMATCH));
+        assert!(err.to_string().contains("protocol 6"), "{err}");
+    }
+
     #[tokio::test]
     async fn old_gateway_is_reported_as_too_old() {
         let refusal = json!({
@@ -375,12 +450,9 @@ mod tests {
         });
         let (url, _) = fake::start(Script(vec![Conn::Refuse(refusal)])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
-        assert_eq!(
-            err,
-            TwydoError::Protocol("twydo too old: needs the dashboard view (protocol 5)")
-        );
+        assert_eq!(err, TwydoError::Protocol(TOO_OLD));
         let text = err.to_string();
-        assert!(text.contains("protocol 5"), "{text}");
+        assert!(text.contains("protocol 6"), "{text}");
         assert!(!text.contains("invalid views.get"), "{text}");
     }
 
@@ -434,8 +506,11 @@ mod tests {
 
     #[test]
     fn ws_url_maps_schemes() {
-        assert_eq!(ws_url("http://h:1/").unwrap(), "ws://h:1/ws");
-        assert_eq!(ws_url("https://h/base").unwrap(), "wss://h/base/ws");
+        assert_eq!(ws_url("http://h:1/").unwrap(), "ws://h:1/ws?generation=6");
+        assert_eq!(
+            ws_url("https://h/base").unwrap(),
+            "wss://h/base/ws?generation=6"
+        );
         assert!(ws_url("ftp://h").is_err());
     }
 
