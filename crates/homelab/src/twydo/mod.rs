@@ -60,6 +60,14 @@ impl ViewsGetResult {
     fn today(&self) -> NaiveDate {
         self.today.unwrap_or_else(|| self.now.date_naive())
     }
+
+    /// A protocol 5 reply, as a 0.7 gateway (which ignores `?generation=`) sends.
+    pub(crate) fn is_protocol_5(&self) -> bool {
+        self.sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .any(|r| r.kind.is_some())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -76,12 +84,23 @@ pub(crate) struct ViewRow {
     pub uid: String,
     pub title: String,
     pub depth: u8,
-    pub kind: String,
     #[serde(default)]
     pub due: Option<String>,
     pub completed: bool,
     #[serde(default)]
     pub due_date: Option<NaiveDate>,
+    /// Absent or null for a task without subtasks.
+    #[serde(default)]
+    pub subtasks: Option<SubtaskCount>,
+    /// Only protocol 5 rows carry a kind: its presence marks a Twydo older than 0.8.
+    #[serde(default)]
+    pub kind: Option<serde::de::IgnoredAny>,
+}
+
+/// A row's subtasks; only whether there are any is shown.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SubtaskCount {
+    pub total: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +110,8 @@ pub(crate) struct SyncSummary {
     pub headline: Option<String>,
 }
 
+/// How a row is drawn. Protocol 6 has no task kinds: a task with subtasks is a
+/// `Project`. `Checklist` is kept so snapshots cached by older versions still load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskKind {
     Task,
@@ -99,10 +120,9 @@ pub enum TaskKind {
 }
 
 impl TaskKind {
-    fn parse(s: &str) -> Self {
-        match s {
-            "Checklist" => Self::Checklist,
-            "Project" => Self::Project,
+    fn of(row: &ViewRow) -> Self {
+        match &row.subtasks {
+            Some(s) if s.total > 0 => Self::Project,
             _ => Self::Task,
         }
     }
@@ -152,7 +172,7 @@ fn collect(
             out.push(TaskRow {
                 uid: row.uid.clone(),
                 title: row.title.clone(),
-                kind: TaskKind::parse(&row.kind),
+                kind: TaskKind::of(row),
                 due: row.due.clone(),
                 completed: row.completed,
                 due_date: row.due_date,
@@ -208,10 +228,11 @@ mod tests {
             uid: uid.into(),
             title: format!("title {uid}"),
             depth,
-            kind: "Task".into(),
             due: None,
             completed: false,
             due_date: None,
+            subtasks: None,
+            kind: None,
         }
     }
 
