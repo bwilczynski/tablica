@@ -27,6 +27,7 @@ pub fn task(uid: &str, title: &str, kind: TaskKind, due: Option<&str>, done: boo
         due: due.map(String::from),
         completed: done,
         due_date: None,
+        repeats: false,
     }
 }
 
@@ -66,21 +67,11 @@ pub fn sample_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
                     ),
                     task("t2", "Zamówić kawę", Task, Some("Tomorrow"), false),
                 ],
-                vec![task(
-                    "a1",
-                    "Miesięczny bilans",
-                    Checklist,
-                    Some("Tue"),
-                    false,
-                )],
+                vec![TaskRow {
+                    repeats: true,
+                    ..task("a1", "Miesięczny bilans", Checklist, Some("Tue"), false)
+                }],
             ],
-            completed_today: vec![task(
-                "c1",
-                "Wymienić kluczyk w aucie",
-                Task,
-                Some("Today"),
-                true,
-            )],
             upcoming: vec![],
             sync_attention: None,
         },
@@ -323,7 +314,6 @@ fn busy_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
     use TaskKind::Task;
     let mut s = sample_twydo(now);
     s.data.overdue.clear();
-    s.data.completed_today.clear();
     s.data.days[0] = [
         ("Zgłoszenie do księgowej", Some("Today 18:00")),
         ("Zaplanować płatności", Some("Today")),

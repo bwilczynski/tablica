@@ -250,7 +250,8 @@ mod tests {
         assert_eq!(j["header"]["weather"]["icon"], "cloudy");
         assert_eq!(j["right"]["forecast"][0]["icon"], "rain");
         assert_eq!(j["right"]["label"], "Homelab");
-        assert_eq!(j["tasks"]["overdue"]["count"], "1");
+        assert_eq!(j["tasks"]["sections"][0]["overdue"], true);
+        assert_eq!(j["tasks"]["sections"][0]["count"], "1");
         assert_eq!(j["header"]["weekday"], "Niedziela,");
     }
     #[test]

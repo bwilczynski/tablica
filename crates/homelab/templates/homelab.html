@@ -6,19 +6,17 @@
 
   /* Left column. Mirrored by the constants in src/tasks_view.rs; keep them equal.
      Heights: 387px under the shared header (COLUMN_PX); section label 32
-     (Zaległe: 28 + 4 margin); compact row 32, two lines 56; roomy row 40, two
-     lines 68; more 24; note 20; mug 120. The top block (Zaległe, Dziś) is
-     exactly top_px tall and clips; an empty Dziś's mug (or text row) is
-     centred in what is left of it.
-     Widths: content 406px split (450 - 2x22 padding), 756px full; checkbox 18
-     (roomy 22), gap 10, then the title, then with a label another gap 10 and
-     the label: 8px padding, 17px, weight 600; an overdue label is a black tag,
-     7px padding each side, 14px, weight 700. Titles 21px (roomy 23), weight
-     400, line-height 24 (roomy 28), at most two lines. */
+     (Zaległe: 28 + 4 margin); row 32, two lines 56; more 24; note 20; mug
+     120, centred in the column when there are no sections.
+     Widths: content 406px split (450 - 2x22 padding), 756px full; checkbox
+     18, gap 10, then the title; a repeating task's icon adds another gap 10
+     and 18; a label adds another gap 10 and the label: 8px padding, 17px,
+     weight 600; an overdue label is a black tag, 7px padding each side,
+     14px, weight 700. Titles 21px, weight 400, line-height 24, at most two
+     lines. */
   .L { width: 450px; padding: 12px 22px; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
   .L.full { width: 800px; }
   .stale { font-size: 14px; color: #555; height: 20px; line-height: 20px; white-space: nowrap; flex-shrink: 0; }
-  .top { display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
   .sec { display: flex; flex-direction: column; flex-shrink: 0; }
   .lbl.dh { height: 32px; align-items: flex-end; }
   .lbl.dh.od { height: 28px; margin-top: 4px; align-items: center; }
@@ -26,23 +24,13 @@
   .t.l2 { height: 56px; }
   .t .ti { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; }
   .t .b { width: 18px; height: 18px; margin-top: 3px; border: 2.5px solid #000; border-radius: 9px; flex-shrink: 0; }
+  .t .rp { width: 18px; height: 18px; margin-top: 3px; flex-shrink: 0; display: flex; }
+  .t .rp svg { width: 18px; height: 18px; }
   .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; white-space: nowrap; }
   .t .tm.od { background: #000; color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; padding: 0 7px; border-radius: 5px; margin-top: 1px; }
-  .t.e { color: #aaa; padding-left: 28px; white-space: nowrap; }
-  .roomy .t { height: 40px; padding-top: 6px; font-size: 23px; line-height: 28px; }
-  .roomy .t.l2 { height: 68px; }
-  .roomy .t .b { width: 22px; height: 22px; border-radius: 11px; }
-  .roomy .t .tm.od { margin-top: 3px; }
-  .roomy .t.e { padding-left: 32px; }
-  .t .b.cl { border-radius: 4px; }
-  .t.x { color: #aaa; }
-  .t.x .ti { text-decoration: line-through; }
-  .t.x .b { border-color: #aaa; background: #aaa; }
   .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 700; padding-left: 28px; white-space: nowrap; }
-  .roomy .more { padding-left: 32px; }
   .mug { height: 120px; margin: auto 0; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
   .mug svg { width: 80px; height: 80px; }
-  .sec.ce { margin: auto 0; }
   .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
   /* Right column. */
@@ -82,12 +70,11 @@
   .chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .chips .q { color: #555; border-color: #555; font-weight: 700; }
 </style>
-{%- macro section(s, overdue) %}
-  <div class="sec{% if s.roomy %} roomy{% endif %}">
-  <div class="lbl dh{% if overdue %} inv od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="n">{{ s.count }}</div>{% endif %}</div>
-  {%- if s.empty %}<div class="t e">—</div>{% endif %}
+{%- macro section(s) %}
+  <div class="sec">
+  <div class="lbl dh{% if s.overdue %} inv od{% endif %}"><div>{{ s.title }}</div>{% if s.count %}<div class="n">{{ s.count }}</div>{% endif %}</div>
   {%- for r in s.rows %}
-  <div class="t{% if r.two_lines %} l2{% endif %}{% if r.done %} x{% endif %}"><div class="b{% if r.square %} cl{% endif %}"></div><div class="ti">{{ r.title }}</div>{% if r.right %}<div class="tm{% if overdue %} od{% endif %}">{{ r.right }}</div>{% endif %}</div>
+  <div class="t{% if r.two_lines %} l2{% endif %}"><div class="b"></div><div class="ti">{{ r.title }}</div>{% if r.repeats %}<div class="rp">{% include "icons/repeat.svg" %}</div>{% endif %}{% if r.right %}<div class="tm{% if s.overdue %} od{% endif %}">{{ r.right }}</div>{% endif %}</div>
   {%- endfor %}
   {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
   </div>
@@ -101,21 +88,10 @@
   {%- if tasks %}
   <div class="L{% if not right %} full{% endif %}">
     {%- if tasks.note %}<div class="stale">{{ tasks.note }}</div>{% endif %}
-    {%- if tasks.today %}
-    <div class="top" style="height: {{ tasks.top_px }}px;">
-    {%- if tasks.overdue %}{{ section(tasks.overdue, true) }}{% endif %}
-    {{- section(tasks.today, false) }}
-    {%- if tasks.empty_today %}
-    {%- if tasks.empty_today.mug %}
-    <div class="mug">{% include "icons/coffee.svg" %}<div class="mt">{{ tasks.empty_today.text }}</div></div>
-    {%- else %}
-    <div class="sec roomy ce"><div class="t e">{{ tasks.empty_today.text }}</div></div>
+    {%- for sec in tasks.sections %}{{ section(sec) }}{% endfor %}
+    {%- if tasks.coffee %}
+    <div class="mug">{% include "icons/coffee.svg" %}<div class="mt">{{ tasks.coffee }}</div></div>
     {%- endif %}
-    {%- endif %}
-    </div>
-    {%- elif tasks.overdue %}{{ section(tasks.overdue, true) }}
-    {%- endif %}
-    {%- for d in tasks.days %}{{ section(d, false) }}{% endfor %}
   </div>
   {%- endif %}
   {%- if right %}

@@ -662,8 +662,9 @@ fn write_previews() {
         ("worst", worst_case_view()),
         ("cold", cold_start_view()),
         ("weather-only", weather_only_view()),
-        ("empty-today", empty_today_view()),
+        ("empty-week", empty_week_view()),
         ("upcoming", upcoming_view()),
+        ("tasks-crowded", tasks_crowded_view()),
         ("long-titles", long_titles_view()),
         ("crowded", crowded_view()),
         ("info-rows", info_rows_view()),
@@ -683,11 +684,11 @@ fn write_previews() {
 
 use crate::measure::{lines, text_width};
 use crate::tasks_view::{
-    BOX, FULL_W, GAP, HEADER_PX, LABEL_FONT, LABEL_WEIGHT, MORE_PX, MUG_PX, NOTE_PX, ROOMY_BOX,
-    ROOMY_FONT, ROOMY_PX, ROOMY2_PX, ROW_PX, ROW2_PX, SPLIT_W, Section, TITLE_FONT, TaskColumn,
+    BOX, FULL_W, GAP, HEADER_PX, LABEL_FONT, LABEL_PAD, LABEL_WEIGHT, MORE_PX, MUG_PX, NOTE_PX,
+    PILL_FONT, PILL_PAD, PILL_WEIGHT, REPEAT_W, ROW_PX, ROW2_PX, SPLIT_W, TITLE_FONT, TaskColumn,
     title_width,
 };
-use crate::twydo::TwydoSnapshot;
+use crate::twydo::{TaskRow, TwydoSnapshot};
 use crate::view::HomelabView;
 use tablica_core::cache::Stamped;
 
@@ -755,7 +756,6 @@ fn as_view(v: &HomelabView) -> View {
 fn bare_twydo() -> Stamped<TwydoSnapshot> {
     let mut s = sample_twydo(sample_now(SampleState::Calm));
     s.data.overdue.clear();
-    s.data.completed_today.clear();
     s.data.days = [vec![], vec![], vec![]];
     s
 }
@@ -786,7 +786,7 @@ struct RowBox {
     section: String,
     title: String,
     right: Option<String>,
-    roomy: bool,
+    repeats: bool,
     two_lines: bool,
     /// The label is an overdue row's black tag.
     pill: bool,
@@ -795,28 +795,36 @@ struct RowBox {
 
 impl RowBox {
     fn h(&self) -> u32 {
-        match (self.roomy, self.two_lines) {
-            (false, false) => ROW_PX,
-            (false, true) => ROW2_PX,
-            (true, false) => ROOMY_PX,
-            (true, true) => ROOMY2_PX,
-        }
+        if self.two_lines { ROW2_PX } else { ROW_PX }
     }
 
     /// The vertical band of the title's first (0) or second (1) line, inset
     /// by 2 px so neighbouring lines' antialiasing does not count.
     fn line(&self, n: u32) -> std::ops::Range<u32> {
-        let (pad, lh) = if self.roomy { (6, 28) } else { (4, 24) };
+        let (pad, lh) = (4, 24);
         let top = self.y + pad + n * lh;
         top + 2..top + lh - 2
     }
 
     /// The title box, left to right.
     fn title_xs(&self, full: bool) -> std::ops::Range<u32> {
-        let check = if self.roomy { ROOMY_BOX } else { BOX };
-        let left = COL_X + (check + GAP) as u32;
-        let w = title_width(full, self.roomy, self.right.as_deref(), self.pill);
+        let left = COL_X + (BOX + GAP) as u32;
+        let w = title_width(full, self.right.as_deref(), self.pill, self.repeats);
         left..(left as f32 + w).floor() as u32
+    }
+
+    /// The repeat icon, left to right: just before the label, or at the
+    /// row's right edge without one.
+    fn repeat_xs(&self, full: bool) -> std::ops::Range<u32> {
+        let label = self.right.as_deref().map_or(0.0, |r| {
+            if self.pill {
+                GAP + PILL_PAD + text_width(r, PILL_FONT, PILL_WEIGHT)
+            } else {
+                GAP + LABEL_PAD + text_width(r, LABEL_FONT, LABEL_WEIGHT)
+            }
+        });
+        let end = COL_X as f32 + content_w(full) - label;
+        (end - REPEAT_W) as u32..end as u32
     }
 
     /// The label's ink starts here: the row's right edge less the label.
@@ -835,37 +843,25 @@ fn content_w(full: bool) -> f32 {
 fn row_boxes(col: &TaskColumn) -> Vec<RowBox> {
     let mut out = Vec::new();
     let mut y = COL_Y + if col.note.is_some() { NOTE_PX } else { 0 };
-    let mut walk = |s: &Section, y: &mut u32| {
-        *y += HEADER_PX;
+    for s in &col.sections {
+        y += HEADER_PX;
         for r in &s.rows {
             let b = RowBox {
                 section: s.title.clone(),
                 title: r.title.clone(),
                 right: r.right.clone(),
-                roomy: s.roomy,
+                repeats: r.repeats,
                 two_lines: r.two_lines,
-                pill: s.title == crate::text::OVERDUE_HEADER,
-                y: *y,
+                pill: s.overdue,
+                y,
             };
-            *y += b.h();
+            y += b.h();
             out.push(b);
         }
-        if s.empty {
-            *y += if s.roomy { ROOMY_PX } else { ROW_PX };
-        }
         if s.more.is_some() {
-            *y += MORE_PX;
+            y += MORE_PX;
         }
-    };
-    if col.today.is_some() {
-        let top = y;
-        col.overdue
-            .iter()
-            .chain(&col.today)
-            .for_each(|s| walk(s, &mut y));
-        y = top + col.top_px;
     }
-    col.days.iter().for_each(|s| walk(s, &mut y));
     out
 }
 
@@ -901,48 +897,153 @@ fn near_threshold(font: f32, width: f32) -> (String, String) {
 #[test]
 fn near_threshold_titles_render_as_measured() {
     for full in [false, true] {
-        let roomy = near_threshold(ROOMY_FONT, title_width(full, true, Some("18:00"), false));
-        let compact = near_threshold(TITLE_FONT, title_width(full, false, Some("18:00"), false));
-        for (pick, two) in [(0, false), (1, true)] {
-            let get = |p: &(String, String)| if pick == 0 { p.0.clone() } else { p.1.clone() };
+        // A Dziś row with its time and a Wkrótce row with its day, each alone
+        // in the column, so below the row is blank.
+        for (day, due, label) in [(0, "Today 18:00", "18:00"), (2, "Tue 18:00", "pojutrze")] {
+            let (under, over) =
+                near_threshold(TITLE_FONT, title_width(full, Some(label), false, false));
+            for (title, two) in [(&under, false), (&over, true)] {
+                let mut s = bare_twydo();
+                s.data.days[day] = vec![task("d", title, TaskKind::Task, Some(due), false)];
+                let (view, col) = tasks_view(&s, full);
+                let px = pixels(&view);
+                let boxes = row_boxes(&col);
+                assert_eq!(boxes.len(), 1, "{boxes:?}");
+                for b in &boxes {
+                    let what = format!("full={full} {b:?}");
+                    assert_eq!(b.right.as_deref(), Some(label), "{what}");
+                    assert_eq!(b.two_lines, two, "{what}");
+                    let xs = b.title_xs(full);
+                    assert!(ink(&px, xs.clone(), b.line(0)), "no first line: {what}");
+                    assert_eq!(ink(&px, xs.clone(), b.line(1)), two, "second line: {what}");
+                    let gap = xs.end + 1..b.label_x(full) - 1;
+                    assert!(!gap.is_empty(), "{what}");
+                    assert!(
+                        !ink(&px, gap.clone(), b.y..b.y + b.h()),
+                        "ink between title and label in {gap:?}: {what}"
+                    );
+                    assert!(
+                        ink(&px, b.label_x(full)..xs.end + 40, b.line(0)),
+                        "label: {what}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeat_icon_renders_before_the_label() {
+    for full in [false, true] {
+        let (under, _) = near_threshold(TITLE_FONT, title_width(full, Some("18:00"), false, true));
+        let mut s = bare_twydo();
+        s.data.days[0] = vec![
+            task("a", &under, TaskKind::Task, Some("Today 18:00"), false),
+            task("b", "Podlać kwiaty", TaskKind::Task, Some("Today"), false),
+            task("c", "Zamówić kawę", TaskKind::Task, Some("Today"), false),
+        ];
+        s.data.days[0][0].repeats = true;
+        s.data.days[0][1].repeats = true;
+        let (view, col) = tasks_view(&s, full);
+        let px = pixels(&view);
+        let boxes = row_boxes(&col);
+        assert_eq!(boxes.len(), 3, "{boxes:?}");
+        for b in &boxes[..2] {
+            let what = format!("full={full} {b:?}");
+            assert!(b.repeats && !b.two_lines, "{what}");
+            let icon = b.repeat_xs(full);
+            assert!(ink(&px, icon.clone(), b.y + 4..b.y + 26), "no icon: {what}");
+            // Nothing between the title box and the icon.
+            let gap = b.title_xs(full).end + 1..icon.start - 1;
+            assert!(
+                !ink(&px, gap.clone(), b.y..b.y + b.h()),
+                "ink in {gap:?}: {what}"
+            );
+        }
+        let plain = &boxes[2];
+        assert!(!plain.repeats);
+        assert!(
+            !ink(&px, plain.repeat_xs(full), plain.y..plain.y + plain.h()),
+            "an icon on a plain row: {plain:?}"
+        );
+    }
+}
+
+#[test]
+fn repeat_icon_beside_two_lines_and_a_black_tag() {
+    // An overdue repeating task whose title takes two lines: the icon sits
+    // before the tag, the title wraps inside its box, and nothing overlaps.
+    for full in [false, true] {
+        let (_, over) = near_threshold(
+            TITLE_FONT,
+            title_width(full, Some("2 dni temu"), true, true),
+        );
+        let mut s = bare_twydo();
+        s.data.overdue = vec![TaskRow {
+            repeats: true,
+            ..task("o", &over, TaskKind::Task, Some("2 days ago"), false)
+        }];
+        let (view, col) = tasks_view(&s, full);
+        let px = pixels(&view);
+        let boxes = row_boxes(&col);
+        assert_eq!(boxes.len(), 1, "{boxes:?}");
+        let b = &boxes[0];
+        let what = format!("full={full} {b:?}");
+        assert!(b.pill && b.repeats && b.two_lines, "{what}");
+        assert_eq!(b.right.as_deref(), Some("2 dni temu"), "{what}");
+        let xs = b.title_xs(full);
+        assert!(ink(&px, xs.clone(), b.line(1)), "no second line: {what}");
+        let icon = b.repeat_xs(full);
+        assert!(ink(&px, icon.clone(), b.y + 4..b.y + 26), "no icon: {what}");
+        let gap = xs.end + 1..icon.start - 1;
+        assert!(
+            !ink(&px, gap.clone(), b.y..b.y + b.h()),
+            "ink in {gap:?}: {what}"
+        );
+        // The tag starts a gap after the icon: blank between them, the black
+        // tag right of it, its text inside.
+        let tag = icon.end + GAP as u32;
+        let between = icon.end + 1..tag - 1;
+        assert!(
+            !ink(&px, between.clone(), b.y..b.y + b.h()),
+            "ink in {between:?}: {what}"
+        );
+        let edge = COL_X + content_w(full) as u32;
+        let black = |x: u32, y: u32| px[(y * 800 + x) as usize] == 0;
+        assert!(black(tag + 2, b.y + 6), "no tag at {tag}: {what}");
+        assert!(black(edge - 3, b.y + 6), "tag short of the edge: {what}");
+        assert!(
+            (tag + 4..edge - 4).any(|x| !black(x, b.y + 15)),
+            "no text in the tag: {what}"
+        );
+    }
+}
+
+#[test]
+fn digit_titles_render_as_measured() {
+    // Digits are drawn as tabular figures; a title of them that measures as
+    // one line must render as one, and one digit more as two.
+    for full in [false, true] {
+        let width = title_width(full, None, false, false);
+        let mut under = "Faktura ".to_string();
+        while lines(&format!("{under}1"), TITLE_FONT, width) == 1 {
+            under.push('1');
+        }
+        // Wider than the line itself, past the measuring margin. Measured
+        // with proportional digits, this title would fit on one line.
+        let mut over = under.clone();
+        while text_width(&over, TITLE_FONT, 400.0) <= width {
+            over.push('1');
+        }
+        for (title, two) in [(&under, false), (&over, true)] {
             let mut s = bare_twydo();
-            // The row is the last one in its half, so below it is blank.
-            s.data.days[0] = vec![task(
-                "d",
-                &get(&roomy),
-                TaskKind::Task,
-                Some("Today 18:00"),
-                false,
-            )];
-            s.data.days[2] = vec![task(
-                "a",
-                &get(&compact),
-                TaskKind::Task,
-                Some("Tue 18:00"),
-                false,
-            )];
+            s.data.days[0] = vec![task("d", title, TaskKind::Task, Some("Today"), false)];
             let (view, col) = tasks_view(&s, full);
             let px = pixels(&view);
-            let boxes = row_boxes(&col);
-            assert_eq!(boxes.len(), 2, "{boxes:?}");
-            for b in &boxes {
-                let what = format!("full={full} {b:?}");
-                assert_eq!(b.right.as_deref(), Some("18:00"), "{what}");
-                assert_eq!(b.two_lines, two, "{what}");
-                let xs = b.title_xs(full);
-                assert!(ink(&px, xs.clone(), b.line(0)), "no first line: {what}");
-                assert_eq!(ink(&px, xs.clone(), b.line(1)), two, "second line: {what}");
-                let gap = xs.end + 1..b.label_x(full) - 1;
-                assert!(!gap.is_empty(), "{what}");
-                assert!(
-                    !ink(&px, gap.clone(), b.y..b.y + b.h()),
-                    "ink between title and label in {gap:?}: {what}"
-                );
-                assert!(
-                    ink(&px, b.label_x(full)..xs.end + 40, b.line(0)),
-                    "label: {what}"
-                );
-            }
+            let b = &row_boxes(&col)[0];
+            let what = format!("full={full} {b:?}");
+            assert_eq!(b.two_lines, two, "{what}");
+            assert_eq!(ink(&px, b.title_xs(full), b.line(1)), two, "{what}");
         }
     }
 }
@@ -960,10 +1061,22 @@ fn oversized_word_breaks_inside_its_box() {
     assert_eq!(boxes.len(), 2, "{boxes:?}");
     // The column's right border starts at 447.
     let right_pad = COL_X + SPLIT_W as u32 + 1..447;
+    // Dziś's row has no label and gets the whole width; Wkrótce's ends
+    // before its day.
+    assert_eq!(boxes[0].right, None);
+    assert_eq!(boxes[1].right.as_deref(), Some("pojutrze"));
     for b in &boxes {
-        assert!(b.two_lines && b.right.is_none(), "{b:?}");
+        assert!(b.two_lines, "{b:?}");
         let xs = b.title_xs(false);
-        assert_eq!(xs.end, COL_X + SPLIT_W as u32, "{b:?}");
+        if b.right.is_none() {
+            assert_eq!(xs.end, COL_X + SPLIT_W as u32, "{b:?}");
+        } else {
+            let gap = xs.end + 1..b.label_x(false) - 1;
+            assert!(
+                !ink(&px, gap.clone(), b.y..b.y + b.h()),
+                "ink in {gap:?}: {b:?}"
+            );
+        }
         assert!(ink(&px, xs.clone(), b.line(0)), "first line: {b:?}");
         assert!(ink(&px, xs.clone(), b.line(1)), "second line: {b:?}");
         assert!(
@@ -973,24 +1086,47 @@ fn oversized_word_breaks_inside_its_box() {
     }
 }
 
-/// Asserts the top block holds `h` px of ink-bearing content centred in the
-/// space from `from` to the block's end, with blank bands above and below.
-fn assert_centred(px: &[u8], col: &TaskColumn, from: u32, h: u32) -> std::ops::Range<u32> {
-    let end = COL_Y + col.top_px;
-    let y = from + (end - from - h) / 2;
+#[test]
+fn empty_week_renders_mug_centred() {
+    let mut s = bare_twydo();
+    // Due beyond the week: does not count.
+    let today = sample_now(SampleState::Calm).date_naive();
+    s.data.upcoming = vec![crate::test_support::task_on(
+        "u",
+        "Odnowić domenę",
+        today + chrono::Days::new(12),
+    )];
+    let (view, col) = tasks_view(&s, false);
+    assert!(col.sections.is_empty(), "{col:?}");
+    assert_eq!(col.coffee, Some(crate::text::EMPTY_TODAY));
+    let html = html(&view);
+    assert!(html.contains(crate::text::EMPTY_TODAY), "{html}");
+    assert!(!html.contains("Odnowić domenę"), "{html}");
+    let px = pixels(&view);
+    // The mug sits centred in the column, blank above and below.
+    let end = 480 - 12;
+    let y = COL_Y + (end - COL_Y - MUG_PX) / 2;
     let xs = COL_X..COL_X + SPLIT_W as u32;
-    assert!(y >= from + 8, "no room to centre: {from}..{end} for {h}");
-    assert!(!ink(px, xs.clone(), from + 1..y - 1), "ink above {y}");
-    assert!(
-        !ink(px, xs.clone(), y + h + 1..end - 1),
-        "ink below {}",
-        y + h
-    );
-    y..y + h
+    assert!(!ink(&px, xs.clone(), COL_Y + 1..y - 1), "ink above {y}");
+    assert!(!ink(&px, xs.clone(), y + MUG_PX + 1..end - 1), "ink below");
+    // Steam near the block's top, text near its bottom.
+    assert!(ink(&px, xs.clone(), y..y + 16));
+    assert!(ink(&px, xs, y + MUG_PX - 16..y + MUG_PX));
 }
 
 #[test]
-fn empty_today_renders_mug() {
+fn coffee_text_comes_from_the_view_model() {
+    let mut v = homelab_view(&bare_twydo(), false);
+    let col = v.tasks.as_mut().unwrap();
+    assert_eq!(col.coffee, Some(crate::text::EMPTY_TODAY));
+    col.coffee = Some("Herbata też jest dobra.");
+    let html = html(&as_view(&v));
+    assert!(html.contains("Herbata też jest dobra."), "{html}");
+    assert!(!html.contains(crate::text::EMPTY_TODAY), "{html}");
+}
+
+#[test]
+fn no_mug_with_anything_in_the_week() {
     let mut s = bare_twydo();
     s.data.days[1] = vec![task(
         "t",
@@ -1000,81 +1136,14 @@ fn empty_today_renders_mug() {
         false,
     )];
     let (view, col) = tasks_view(&s, false);
-    assert_eq!(col.empty_today.map(|e| e.mug), Some(true), "{col:?}");
-    assert!(html(&view).contains(crate::text::EMPTY_TODAY));
-    let px = pixels(&view);
-    // The mug sits centred in what Dziś's header leaves of the top block.
-    let mug = assert_centred(&px, &col, COL_Y + HEADER_PX, MUG_PX);
-    let xs = COL_X..COL_X + SPLIT_W as u32;
-    // Steam near the block's top, text near its bottom: the block is where
-    // it should be, not merely somewhere inside the blank-checked span.
-    assert!(ink(&px, xs.clone(), mug.start..mug.start + 16), "{mug:?}");
-    assert!(ink(&px, xs.clone(), mug.end - 16..mug.end), "{mug:?}");
-}
-
-#[test]
-fn empty_today_text_comes_from_the_view_model() {
-    let mut s = bare_twydo();
-    s.data.days[1] = vec![task("t", "Kawa", TaskKind::Task, Some("Tomorrow"), false)];
-    let mut v = homelab_view(&s, false);
-    let e = v.tasks.as_mut().unwrap().empty_today.as_mut().unwrap();
-    assert_eq!(e.text, crate::text::EMPTY_TODAY);
-    e.text = "Herbata też jest dobra.";
-    let html = html(&as_view(&v));
-    assert!(html.contains("Herbata też jest dobra."), "{html}");
-    assert!(!html.contains(crate::text::EMPTY_TODAY), "{html}");
-}
-
-#[test]
-fn empty_today_without_room_renders_the_text_row() {
-    // Zaległe 72 + Dziś's header 32 + the mug 120 = 224 > 195, the top half
-    // left by two full days below.
-    let mut s = sample_twydo(sample_now(SampleState::Calm));
-    s.data.days[0].clear();
-    s.data.completed_today.clear();
-    s.data.days[2].push(task(
-        "a2",
-        "Odebrać paczkę",
-        TaskKind::Task,
-        Some("Tue"),
-        false,
-    ));
-    let (view, col) = tasks_view(&s, false);
-    assert_eq!(col.empty_today.map(|e| e.mug), Some(false), "{col:?}");
-    assert_eq!(col.top_px, 195, "{col:?}");
+    assert_eq!(col.coffee, None);
     let html = html(&view);
-    assert!(html.contains(crate::text::EMPTY_TODAY), "{html}");
     assert!(!html.contains(r#"class="mug""#), "{html}");
+    // Jutro comes right under the header: nothing is kept for Dziś.
+    let boxes = row_boxes(&col);
+    assert_eq!(boxes[0].y, COL_Y + HEADER_PX);
     let px = pixels(&view);
-    // One roomy row, centred under Zaległe and Dziś's header.
-    let row = assert_centred(&px, &col, COL_Y + 2 * HEADER_PX + ROOMY_PX, ROOMY_PX);
-    let xs = COL_X + (ROOMY_BOX + GAP) as u32..COL_X + SPLIT_W as u32;
-    assert!(ink(&px, xs, row.start + 8..row.start + 32), "{row:?}");
-}
-
-#[test]
-fn top_block_clips_its_overflow() {
-    // A view model that claims a smaller top block than its rows need: the
-    // rows must be cut at the block's edge, not drawn over the bottom half.
-    let mut s = bare_twydo();
-    s.data.days[0] = (0..3)
-        .map(|i| {
-            task(
-                &format!("d{i}"),
-                "Zamówić kawę",
-                TaskKind::Task,
-                Some("Today"),
-                false,
-            )
-        })
-        .collect();
-    let mut v = homelab_view(&s, false);
-    let col = v.tasks.as_mut().unwrap();
-    col.days.clear();
-    col.top_px = HEADER_PX + ROOMY_PX;
-    let px = pixels(&as_view(&v));
-    let end = COL_Y + HEADER_PX + ROOMY_PX;
-    assert!(!ink(&px, COL_X..COL_X + SPLIT_W as u32, end + 1..470));
+    assert!(ink(&px, boxes[0].title_xs(false), boxes[0].line(0)));
 }
 
 #[test]
@@ -1090,11 +1159,13 @@ fn wkrotce_renders() {
     )];
     s.data.upcoming = vec![
         crate::test_support::task_on("u1", "Przegląd auta", today + chrono::Days::new(5)),
-        crate::test_support::task_on("u2", "Odnowić domenę", today + chrono::Days::new(12)),
+        crate::test_support::task_on("u2", "Odnowić domenę", today + chrono::Days::new(6)),
+        crate::test_support::task_on("u3", "Urodziny Ani", today + chrono::Days::new(12)),
     ];
     let (view, col) = tasks_view(&s, false);
     let html = html(&view);
     assert!(html.contains(r#"<div>Wkrótce</div>"#), "{html}");
+    assert!(!html.contains("Urodziny Ani"), "{html}");
     let boxes: Vec<_> = row_boxes(&col)
         .into_iter()
         .filter(|b| b.section == "Wkrótce")
@@ -1111,38 +1182,79 @@ fn wkrotce_renders() {
     }
 }
 
-/// Dziś with nothing on it, the mug under Zaległe.
-fn empty_today_view() -> View {
+/// Nothing overdue or due this week: the coffee mug.
+fn empty_week_view() -> View {
+    tasks_view(&bare_twydo(), false).0
+}
+
+/// The mockup's calm week: Zaległe, Dziś with a time, Wkrótce with
+/// relative days, repeating tasks in each.
+fn upcoming_view() -> View {
     let mut s = sample_twydo(sample_now(SampleState::Calm));
-    s.data.days[0].clear();
-    s.data.completed_today.clear();
+    s.data.days[0][1] = TaskRow {
+        repeats: true,
+        ..task("d2", "Podlać kwiaty", TaskKind::Task, Some("Today"), false)
+    };
+    s.data.days[1][0].repeats = true;
+    s.data.upcoming = upcoming(&[("Przegląd auta", 4, false), ("Odnowić domenę", 5, false)]);
     tasks_view(&s, false).0
 }
 
-/// Nothing tomorrow or the day after: Wkrótce lists what is coming.
-fn upcoming_view() -> View {
-    let today = sample_now(SampleState::Calm).date_naive();
+/// The mockup's crowded week: every section cut to fit.
+fn tasks_crowded_view() -> View {
     let mut s = sample_twydo(sample_now(SampleState::Calm));
-    s.data.days[1].clear();
-    s.data.days[2].clear();
-    s.data.upcoming = [
-        ("Przegląd auta", 3),
-        ("Odnowić domenę tablica.example", 5),
-        (
-            "Wymienić filtr w oczyszczaczu powietrza w sypialni na piętrze",
-            9,
+    s.data.overdue.push(TaskRow {
+        repeats: true,
+        ..task(
+            "o2",
+            "Zapłacić czynsz",
+            TaskKind::Task,
+            Some("Yesterday"),
+            false,
+        )
+    });
+    s.data.days[0] = vec![
+        task(
+            "d1",
+            "Zgłoszenie do księgowej",
+            TaskKind::Task,
+            Some("Today 18:00"),
+            false,
         ),
-        ("Zapłacić podatek od nieruchomości", 15),
-        ("Urodziny Ani", 20),
-        ("Zamówić drewno", 30),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(i, (t, d))| {
-        crate::test_support::task_on(&format!("u{i}"), t, today + chrono::Days::new(*d))
-    })
-    .collect();
+        TaskRow {
+            repeats: true,
+            ..task("d2", "Podlać kwiaty", TaskKind::Task, Some("Today"), false)
+        },
+        task(
+            "d3",
+            "Zaplanować płatności",
+            TaskKind::Task,
+            Some("Today"),
+            false,
+        ),
+        task("d4", "Kupić baterie", TaskKind::Task, Some("Today"), false),
+        task("d5", "Oddać książki", TaskKind::Task, Some("Today"), false),
+    ];
+    s.data.days[1][0].repeats = true;
+    s.data.upcoming = upcoming(&[
+        ("Przegląd auta", 3, false),
+        ("Odnowić domenę", 4, false),
+        ("Urodziny Ani", 5, true),
+        ("Zamówić drewno", 6, false),
+    ]);
     tasks_view(&s, false).0
+}
+
+/// Open tasks due `days` after the calm sample's today.
+fn upcoming(rows: &[(&str, u64, bool)]) -> Vec<TaskRow> {
+    let today = sample_now(SampleState::Calm).date_naive();
+    rows.iter()
+        .enumerate()
+        .map(|(i, (t, days, rep))| TaskRow {
+            repeats: *rep,
+            ..crate::test_support::task_on(&format!("u{i}"), t, today + chrono::Days::new(*days))
+        })
+        .collect()
 }
 
 /// Titles that wrap, are clamped, or are one oversized word.

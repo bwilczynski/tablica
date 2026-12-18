@@ -437,8 +437,12 @@ mod tests {
         let d = seeded();
         let ctx = d.view(sample_now(SampleState::Calm)).unwrap().context;
         let tasks = ctx.get_attr("tasks").unwrap();
-        let today = tasks.get_attr("today").unwrap();
-        assert_eq!(today.get_attr("title").unwrap().to_string(), "Dziś");
+        let dzis = tasks
+            .get_attr("sections")
+            .unwrap()
+            .get_item_by_index(1)
+            .unwrap();
+        assert_eq!(dzis.get_attr("title").unwrap().to_string(), "Dziś");
         let right = ctx.get_attr("right").unwrap();
         assert!(right.get_attr("calm").unwrap().is_true());
     }
