@@ -33,42 +33,61 @@
   .mug svg { width: 80px; height: 80px; }
   .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
-  /* Right column. */
+  /* Right column: the status board, in English. Mirrored by the constants at
+     the top of src/board_view.rs; keep them equal: section label 20
+     (LABEL_PX), gap between network and rows 12 (GAP_PX), tiles 92 with
+     their 8px margin (TILES_PX), strip 26 with its 6px margin (STRIP_PX),
+     row 33 (ROW_PX; the last 32), a row's second line +20 (LINE2_PX). Content 312px
+     wide: three 100px tiles, 6px apart. */
   .R { flex: 1; min-width: 0; padding: 12px 18px; display: flex; flex-direction: column; overflow: hidden; }
   .L + .R { border-left: 2px solid #aaa; }
-  .fc { display: flex; gap: 8px; margin-top: 8px; flex-shrink: 0; }
-  .fd { flex: 1; min-width: 0; border-radius: 8px; padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
-  .fd .d { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
-  .fd .fi { width: 30px; height: 30px; display: flex; }
-  .fd .fi svg { width: 30px; height: 30px; }
-  .fd .v { font-size: 16px; font-weight: 800; white-space: nowrap; }
-  .fd .v span { font-weight: 500; }
-  .lbl.sp { margin-top: 12px; }
-  /* The note is fitted last: label, bar and value keep their width, and .v
-     cuts what is left of its note. */
-  .row { display: flex; align-items: center; gap: 10px; font-size: 18px; height: 33px; white-space: nowrap; border-bottom: 1px solid #aaa; flex-shrink: 0; }
-  .row:last-child { border-bottom: 0; }
+  .R .lbl { height: 20px; gap: 8px; }
+  .R .lbl .up { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #555; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .R .lbl .nt { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .R .lbl .up.tp { flex-shrink: 0; }
+  .R .lbl .up.hot { background: #000; color: #fff; font-weight: 700; line-height: 14px; padding: 0 5px; border-radius: 4px; flex-shrink: 0; }
+  .net + .sec { margin-top: 12px; }
+  .tiles { display: flex; gap: 6px; height: 84px; margin-top: 8px; flex-shrink: 0; }
+  .tile { flex: 1; min-width: 0; height: 84px; border: 1px solid #555; border-radius: 8px; padding: 6px 7px; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; }
+  .tile .h { display: flex; align-items: center; gap: 5px; height: 22px; font-size: 13px; font-weight: 700; }
+  .tile .ic { width: 22px; height: 22px; flex-shrink: 0; display: flex; }
+  .tile .ic svg { width: 22px; height: 22px; }
+  .tile .tt, .tile .big, .tile .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Tight enough for "99.98%" in a tile's 84px. */
+  .tile .big { height: 30px; padding-top: 2px; font-size: 22px; font-weight: 800; line-height: 28px; letter-spacing: -0.02em; }
+  .tile .big .u { font-size: 13px; font-weight: 600; }
+  .tile .m { height: 16px; font-size: 13px; font-weight: 500; line-height: 16px; color: #555; }
+  .tile.info .m, .tile.warn .m { color: #000; font-weight: 700; }
+  .tile.warn { border: 2px dashed #000; padding: 5px 6px; }
+  .tile.error { border-color: #000; background: #000; color: #fff; }
+  .tile.error .m { color: #fff; font-weight: 600; }
+  .tile.nodata { border-color: #555; background: #555; color: #fff; }
+  .tile.nodata .m { color: #fff; font-weight: 600; }
+  .strip { display: flex; align-items: center; height: 20px; margin-top: 6px; padding: 0 7px; border: 1px solid #555; border-radius: 5px; font-size: 13px; font-weight: 700; flex-shrink: 0; white-space: nowrap; }
+  .strip.warn { border: 2px dashed #000; padding: 0 6px; }
+  .strip.error { border-color: #000; background: #000; color: #fff; }
+  .strip .st { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
+  /* A row is 33px; with a second line, 53. The value is fitted last: label
+     and bar keep their width, and .v cuts what is left. */
+  .row { display: flex; flex-direction: column; height: 33px; font-size: 18px; white-space: nowrap; border-bottom: 1px solid #aaa; flex-shrink: 0; }
+  .row.r2 { height: 53px; }
+  .row .l1 { display: flex; align-items: center; gap: 10px; height: 32px; flex-shrink: 0; }
   .row .lb { flex-shrink: 0; }
   .row .v { margin-left: auto; font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .row .v.ab { margin-left: 4px; }
-  .row .v .n, .chips .n { font-weight: 400; }
-  .row.q { color: #555; }
+  .row .bar + .v { margin-left: 4px; }
+  .row .v .n { font-weight: 400; }
+  .row .l2 { height: 20px; padding-left: 20px; font-size: 14px; font-weight: 600; line-height: 16px; overflow: hidden; text-overflow: ellipsis; }
+  .row.nodata { color: #555; }
+  /* An error row: black, 8px wider on each side; its white bottom border
+     keeps two error rows apart. */
+  .row.error { background: #000; color: #fff; border-radius: 6px; margin: 0 -8px; padding: 0 8px; border-bottom: 1px solid #fff; }
+  /* The last row has no divider: 1px shorter (see height() in board_view.rs). */
+  .row:last-child { border-bottom: 0; height: 32px; }
+  .row.r2:last-child { height: 52px; }
   .bar { width: 90px; height: 14px; border: 2px solid #000; border-radius: 7px; margin-left: auto; padding: 2px; display: flex; flex-shrink: 0; }
   .bar .fill { height: 6px; border-radius: 3px; background: #000; }
-  .ico-s { width: 28px; height: 28px; flex-shrink: 0; display: flex; }
-  .ico-s svg { width: 28px; height: 28px; }
-  .prob { border-radius: 10px; padding: 10px 12px; margin-top: 8px; display: flex; gap: 11px; flex-shrink: 0; }
-  .prob:first-child { margin-top: 0; }
-  .prob.error { background: #000; color: #fff; }
-  .prob.warn { color: #000; }
-  .prob.nodata { background: #555; color: #fff; }
-  .prob .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .prob .ph { font-size: 20px; line-height: 23px; font-weight: 800; }
-  .prob .pd { margin-top: 3px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .morec { margin-top: 8px; font-size: 17px; font-weight: 800; flex-shrink: 0; }
-  .chips { margin-top: auto; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
-  .chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .chips .q { color: #555; border-color: #555; font-weight: 700; }
+  .row.error .bar { border-color: #fff; }
+  .row.error .bar .fill { background: #fff; }
 </style>
 {%- macro section(s) %}
   <div class="sec">
@@ -78,6 +97,9 @@
   {%- endfor %}
   {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
   </div>
+{%- endmacro %}
+{%- macro row(r) %}
+      <div class="row {{ r.look }}{% if r.line2 %} r2{% endif %}"><div class="l1"><div class="lb">{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v">{{ r.value }}{% if r.note %}<span class="n">{% if r.value %} · {% endif %}{{ r.note }}</span>{% endif %}</div></div>{% if r.line2 %}<div class="l2">{{ r.line2 }}</div>{% endif %}</div>
 {%- endmacro %}
 {%- if placeholder %}
 <div class="scr center"><div class="msg">{{ placeholder }}</div></div>
@@ -96,33 +118,23 @@
   {%- endif %}
   {%- if right %}
   <div class="R">
-    {%- if right.calm %}
-    {%- if right.forecast %}
-    <div class="lbl">{{ right.forecast_label }}</div>
-    <div class="fc">
-      {%- for f in right.forecast %}<div class="fd d1"><div class="d">{{ f.label }}</div><div class="fi">{% include "shared/icons/" ~ f.icon ~ ".svg" %}</div><div class="v">{{ f.high }} <span>{{ f.low }}</span></div></div>{% endfor %}
+    {%- if right.network %}{% set n = right.network %}
+    <div class="sec net">
+      <div class="lbl"><div>{{ n.label }}</div>{% if n.note %}<div class="up">{{ n.note }}</div>{% endif %}</div>
+      <div class="tiles">
+        {%- for t in n.tiles %}<div class="tile {{ t.look }}"><div class="h"><div class="ic">{% include "icons/" ~ t.icon ~ ".svg" %}</div><div class="tt">{{ t.top }}</div></div><div class="big">{{ t.big }}{% if t.unit %}<span class="u"> {{ t.unit }}</span>{% endif %}</div><div class="m">{{ t.foot }}</div></div>{% endfor %}
+      </div>
+      {%- if n.strip %}<div class="strip {{ n.strip.look }}"><div class="st">{{ n.strip.text }}</div></div>{% endif %}
     </div>
     {%- endif %}
-    {%- if right.rows %}
-    <div class="lbl{% if right.forecast %} sp{% endif %}">{{ right.label }}</div>
-    {%- for r in right.rows %}
-    <div class="row{% if r.quiet %} q{% endif %}"><div class="lb">{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v{% if r.bar_pct is not none %} ab{% endif %}">{{ r.value }}{% if r.note %}<span class="n">{% if r.value %} · {% endif %}{{ r.note }}</span>{% endif %}</div></div>
-    {%- endfor %}
-    {%- endif %}
-    {%- else %}
-    {%- for c in right.cards %}
-    <div class="prob {{ c.kind }}{% if c.kind == "warn" %} d2{% endif %}">
-      <div class="ico-s">{% if c.kind == "nodata" %}{% include "icons/clock.svg" %}{% elif c.kind == "warn" %}{% include "icons/warn.svg" %}{% else %}{% include "icons/error.svg" %}{% endif %}</div>
-      <div class="pt"><div class="ph">{{ c.headline }}</div>{% if c.detail %}<div class="pd">{{ c.detail }}</div>{% endif %}</div>
+    {%- if right.rows or right.twydo %}
+    <div class="sec">
+      {%- if right.rows %}
+      {% set rs = right.rows %}<div class="lbl"><div>{{ rs.label }}</div>{% if rs.note or rs.temp %}<div class="nt">{% if rs.note %}<div class="up">{{ rs.note }}</div>{% endif %}{% if rs.note and rs.temp %}<div class="up">·</div>{% endif %}{% if rs.temp %}<div class="up tp{% if rs.hot %} hot{% endif %}">{{ rs.temp }}</div>{% endif %}</div>{% endif %}</div>
+      {%- for r in right.rows.rows %}{{ row(r) }}{% endfor %}
+      {%- endif %}
+      {%- if right.twydo %}{{ row(right.twydo) }}{% endif %}
     </div>
-    {%- endfor %}
-    {%- if right.more_cards %}<div class="morec">{{ right.more_cards }}</div>{% endif %}
-    {%- if right.chips or right.counts %}
-    <div class="chips">
-      {%- for c in right.chips %}<div class="pill big">{{ c.text }}{% if c.note %}<span class="n">&nbsp;· {{ c.note }}</span>{% endif %}</div>{% endfor %}
-      {%- if right.counts %}<div class="pill big q">{{ right.counts }}</div>{% endif %}
-    </div>
-    {%- endif %}
     {%- endif %}
   </div>
   {%- endif %}

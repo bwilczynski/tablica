@@ -7,8 +7,8 @@ use tablica_core::cache::Stamped;
 use tablica_core::header::Header;
 use tablica_weather::Weather;
 
+use crate::board_view::{Board, HealthInputs, SourceInput, build_board};
 use crate::config::HomelabConfig;
-use crate::health_view::{HealthInputs, RightColumn, SourceInput, build_right};
 use crate::pihole::PiholeSnapshot;
 use crate::synology::SynologySnapshot;
 use crate::tasks_view::{TaskColumn, build_tasks};
@@ -25,17 +25,17 @@ pub struct HomelabView {
     pub header: Option<Header>,
     /// `None` when Twydo is not configured.
     pub tasks: Option<TaskColumn>,
-    /// `None` when no health source is configured, there is no forecast to
-    /// show and Twydo needs no attention.
-    pub right: Option<RightColumn>,
+    /// The status board, in English. `None` when no health source is
+    /// configured and Twydo needs no attention.
+    pub right: Option<Board>,
 }
 
 /// What the caches hold. A source that is not configured is ignored, whatever
 /// is passed for it, so the dashboard can pass every cache as is.
 ///
 /// Twydo and weather freshness come from their age alone; UniFi and Synology
-/// also need whether the latest poll failed, which turns them into "brak danych".
-/// Pi-hole needs it too: a failing Pi-hole is an error card.
+/// also need whether the latest poll failed, which turns them into "no data".
+/// Pi-hole needs it too: a failing Pi-hole is an error row.
 pub struct ViewInputs<'a> {
     pub twydo: Option<&'a Stamped<TwydoSnapshot>>,
     pub weather: Option<&'a Stamped<Weather>>,
@@ -71,12 +71,10 @@ pub fn build(
         pihole_home: cfg.pihole.as_ref().and_then(|p| p.home_name.as_deref()),
         twydo_sync,
     };
-    // Weather alone earns the column only with forecast tiles to show; its
-    // notes live in the header.
+    // Weather lives in the header: it never earns the right column.
     let any_right = cfg.unifi.is_some()
         || cfg.synology.is_some()
         || cfg.pihole.is_some()
-        || !weather.forecast.is_empty()
         || twydo_sync.is_some();
     HomelabView {
         placeholder: None,
@@ -88,10 +86,7 @@ pub fn build(
         }),
         // Without a right column, the tasks take the full width.
         tasks: twydo.map(|t| build_tasks(t, now, !any_right)),
-        right: any_right.then(|| RightColumn {
-            forecast: weather.forecast,
-            ..build_right(&health)
-        }),
+        right: any_right.then(|| build_board(&health)),
     }
 }
 
@@ -179,9 +174,11 @@ mod tests {
         assert_eq!(v.placeholder, None);
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
-        assert!(right.calm);
-        assert_eq!(right.forecast.len(), 3);
-        assert_eq!(right.rows.len(), 6);
+        assert!(right.network.is_some());
+        let rows = right.rows.unwrap();
+        assert_eq!(rows.label, "NAS");
+        assert_eq!(rows.rows.len(), 6);
+        assert_eq!(right.twydo, None);
     }
 
     #[test]
@@ -197,9 +194,13 @@ mod tests {
             ..empty_config()
         };
         let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
-        assert!(right.forecast.is_empty());
-        let labels: Vec<&str> = right.rows.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels, ["NAS", "Dysk"]);
+        assert_eq!(right.network, None);
+        let rows = right.rows.unwrap();
+        let labels: Vec<&str> = rows.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Storage", "Disks", "Containers", "Backups", "Updates"]
+        );
     }
 
     #[test]
@@ -225,8 +226,11 @@ mod tests {
         let v = build(now(), Some(&cfg), c.inputs());
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
-        assert!(!right.calm);
-        assert_eq!(right.cards[0].headline, "Twydo: synchronizacja");
+        assert_eq!((right.network.as_ref(), right.rows.as_ref()), (None, None));
+        let row = right.twydo.unwrap();
+        assert_eq!(row.label, "Twydo sync");
+        assert_eq!(row.note.as_deref(), Some("Sync stalled"));
+        assert_eq!(row.line2, None);
     }
 
     #[test]
@@ -246,10 +250,11 @@ mod tests {
         let c = Caches::new();
         let v = build(now(), Some(&sample_config()), c.inputs());
         let j = serde_json::to_value(&v).unwrap();
-        assert_eq!(j["right"]["rows"][0]["value"], "13 ms");
+        assert_eq!(j["right"]["network"]["tiles"][0]["top"], "13 ms");
+        assert_eq!(j["right"]["network"]["tiles"][0]["look"], "ok");
         assert_eq!(j["header"]["weather"]["icon"], "cloudy");
-        assert_eq!(j["right"]["forecast"][0]["icon"], "rain");
-        assert_eq!(j["right"]["label"], "Homelab");
+        assert_eq!(j["right"]["rows"]["label"], "NAS");
+        assert_eq!(j["right"]["rows"]["rows"][0]["bar_pct"], 73);
         assert_eq!(j["tasks"]["sections"][0]["overdue"], true);
         assert_eq!(j["tasks"]["sections"][0]["count"], "1");
         assert_eq!(j["header"]["weekday"], "Niedziela,");
@@ -295,6 +300,21 @@ mod tests {
         assert!(v.tasks.is_none());
         assert!(v.header.unwrap().weather.is_some());
     }
+
+    #[test]
+    fn weather_alone_has_no_right_column() {
+        let c = Caches::new();
+        let cfg = HomelabConfig {
+            twydo: sample_config().twydo,
+            weather: sample_config().weather,
+            ..empty_config()
+        };
+        let v = build(now(), Some(&cfg), c.inputs());
+        assert_eq!(v.right, None);
+        assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), true)));
+        assert!(v.header.unwrap().weather.is_some());
+    }
+
     #[test]
     fn unavailable_weather_alone_leaves_no_right_column() {
         let c = Caches::new();
@@ -312,8 +332,5 @@ mod tests {
             v.header.unwrap().note.as_deref(),
             Some(text::WEATHER_NO_DATA)
         );
-        // With the forecast to show, the column is back.
-        let v = build(now(), Some(&cfg), c.inputs());
-        assert_eq!(v.right.unwrap().forecast.len(), 3);
     }
 }

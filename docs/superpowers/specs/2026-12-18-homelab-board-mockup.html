@@ -1,0 +1,124 @@
+<style>
+  .eink { width: 800px; height: 480px; background:#fff; color:#000; font-family: Inter, system-ui, sans-serif; font-size:15px; line-height:1.25;
+          display:flex; flex-direction:column; overflow:hidden; font-variant-numeric: tabular-nums; border:1px solid #888; margin: 6px 0 4px; }
+  .eink * { box-sizing: border-box; }
+  .eink .hd { height:69px; flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:0 18px; border-bottom:3px solid #000; white-space:nowrap; }
+  .eink .hd .dt { font-size:30px; font-weight:800; } .eink .hd .dt span { color:#555; font-weight:600; }
+  .eink .hd .tp { font-size:36px; font-weight:800; }
+  .eink .bd { display:flex; flex:1; min-height:0; }
+  .eink .L { width:450px; padding:12px 22px; flex-shrink:0; }
+  .eink .L .lb { font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-bottom:2px solid #000; padding:4px 0 3px; margin-top:8px; }
+  .eink .L .t { font-size:21px; height:32px; display:flex; align-items:center; gap:10px; }
+  .eink .L .t i { width:18px; height:18px; border:2.5px solid #000; border-radius:9px; display:inline-block; }
+  .eink .R { flex:1; min-width:0; padding:12px 18px; border-left:2px solid #aaa; display:flex; flex-direction:column; overflow:hidden; }
+  .eink .lbl { display:flex; justify-content:space-between; align-items:baseline; font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-bottom:2px solid #000; padding-bottom:3px; flex-shrink:0; }
+  .eink .lbl .up { font-size:12px; font-weight:600; letter-spacing:0; text-transform:none; color:#555; }
+  .eink .sp { margin-top:12px; }
+  .eink svg.ic { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+  .eink .bar { height:14px; border:2px solid #000; border-radius:7px; padding:2px; display:flex; width:90px; margin-left:auto; }
+  .eink .bar .f { height:6px; border-radius:3px; background:#000; }
+
+  .eink .net { display:flex; gap:6px; margin-top:8px; flex-shrink:0; }
+  .eink .tile { flex:1; min-width:0; border:2px solid #000; border-radius:8px; padding:6px 7px; display:flex; flex-direction:column; gap:1px; }
+  .eink .tile .h { display:flex; align-items:center; gap:5px; font-size:13px; font-weight:700; white-space:nowrap; }
+  .eink .tile .big { font-size:22px; font-weight:800; line-height:28px; margin-top:3px; white-space:nowrap; }
+  .eink .tile .big small { font-size:13px; font-weight:600; }
+  .eink .tile .m { font-size:13px; font-weight:500; color:#555; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .eink .tile.err { background:#000; color:#fff; }
+  .eink .tile.err .m { color:#fff; font-weight:600; }
+  .eink .tile.warn { border-style:dashed; }
+  .eink .tile.warn .m.w { color:#000; font-weight:700; }
+
+  .eink .row { display:flex; align-items:center; gap:10px; font-size:18px; height:33px; white-space:nowrap; border-bottom:1px solid #aaa; flex-shrink:0; }
+  .eink .row:last-child { border-bottom:0; }
+  .eink .row .v { margin-left:auto; font-weight:800; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .eink .row .v span { font-weight:400; }
+  .eink .row .bar + .v { margin-left:4px; }
+  .eink .row.err { background:#000; color:#fff; border-radius:6px; padding:0 8px; margin:2px -8px; border-bottom:0; }
+</style>
+
+<style>
+  .eink .tag { font-size:10px; font-weight:800; letter-spacing:.04em; border:1.5px solid #000; border-radius:4px; padding:0 4px; margin-left:4px; }
+  .src { font-family: ui-monospace, monospace; font-size: 12px; color: #666; }
+</style>
+<style>
+  .eink .row.r2 { height:auto; flex-direction:column; align-items:stretch; gap:0; padding:3px 8px 4px; }
+  .eink .row.r2 .l1 { display:flex; align-items:center; gap:10px; height:26px; }
+  .eink .row.r2 .l2 { font-size:14px; font-weight:600; line-height:18px; overflow:hidden; text-overflow:ellipsis; padding-left:20px; }
+  .eink.g1 .tile { border-color:#aaa; }
+  .eink.g2 .tile { border:1px solid #555; }
+  .eink .tile.warn { border:2px dashed #000; }
+  .eink .tile.err { border-color:#000; }
+</style>
+<h2>Right pane v5 — lighter tiles, two-line container problem</h2>
+<p class="subtitle">Two lighter tile borders to compare: light gray 2px (#aaa) and dark gray 1px (#555). The panel only has black, #555, #aaa and white. Warnings keep a black dashed frame and errors stay solid black, so they stand out more against the gray.</p>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-wan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-lan" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/></symbol>
+  </defs>
+</svg>
+<div class="option" data-choice="calm-aaa" onclick="toggleSelect(this)" style="display:block">
+<h3>Calm — light gray border (#aaa, 2px)</h3><p></p>
+<div class="eink g1">
+  <div class="hd"><div class="dt">Piątek, <span>18 grudnia</span></div><div class="tp">2°</div></div>
+  <div class="bd">
+    <div class="L"><div class="lb">Dziś</div><div class="t"><i></i>Zgłoszenie do księgowej</div><div class="t"><i></i>Zaplanować płatności</div><div class="lb">Wkrótce</div><div class="t"><i></i>Wystawić fakturę</div></div>
+    <div class="R">
+      <div class="lbl"><span>Network</span><span class="up">5/5 devices · ⚠ 3 alarms</span></div>
+      <div class="net"><div class="tile "><div class="h"><svg class="ic"><use href="#i-wan"/></svg>13 ms</div><div class="big">99,98%</div><div class="m ">up 12 days</div></div><div class="tile "><div class="h"><svg class="ic"><use href="#i-wifi"/></svg>3 APs</div><div class="big">17<small> clients</small></div><div class="m ">signal OK</div></div><div class="tile "><div class="h"><svg class="ic"><use href="#i-lan"/></svg>2 sw.</div><div class="big">9<small> clients</small></div><div class="m ">firmware OK</div></div></div>
+      <div class="lbl sp"><span>NAS</span><span class="up">up 34 days · 41°C</span></div>
+      <div class="row">✓ Storage<div class="bar"><div class="f" style="width:73%"></div></div><div class="v">73%</div></div>
+      <div class="row">✓ Disks<div class="v">4<span> · 38°C</span></div></div>
+      <div class="row">✓ Containers<div class="v">21/21</div></div>
+      <div class="row">✓ Backups<div class="v">2<span> tasks</span></div></div>
+      <div class="row">⚠ Updates<div class="v">2<span> behind</span></div></div>
+      <div class="row">✓ DNS<div class="v"></div></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="option" data-choice="calm-555" onclick="toggleSelect(this)" style="display:block">
+<h3>Calm — dark gray hairline (#555, 1px)</h3><p></p>
+<div class="eink g2">
+  <div class="hd"><div class="dt">Piątek, <span>18 grudnia</span></div><div class="tp">2°</div></div>
+  <div class="bd">
+    <div class="L"><div class="lb">Dziś</div><div class="t"><i></i>Zgłoszenie do księgowej</div><div class="t"><i></i>Zaplanować płatności</div><div class="lb">Wkrótce</div><div class="t"><i></i>Wystawić fakturę</div></div>
+    <div class="R">
+      <div class="lbl"><span>Network</span><span class="up">5/5 devices · ⚠ 3 alarms</span></div>
+      <div class="net"><div class="tile "><div class="h"><svg class="ic"><use href="#i-wan"/></svg>13 ms</div><div class="big">99,98%</div><div class="m ">up 12 days</div></div><div class="tile "><div class="h"><svg class="ic"><use href="#i-wifi"/></svg>3 APs</div><div class="big">17<small> clients</small></div><div class="m ">signal OK</div></div><div class="tile "><div class="h"><svg class="ic"><use href="#i-lan"/></svg>2 sw.</div><div class="big">9<small> clients</small></div><div class="m ">firmware OK</div></div></div>
+      <div class="lbl sp"><span>NAS</span><span class="up">up 34 days · 41°C</span></div>
+      <div class="row">✓ Storage<div class="bar"><div class="f" style="width:73%"></div></div><div class="v">73%</div></div>
+      <div class="row">✓ Disks<div class="v">4<span> · 38°C</span></div></div>
+      <div class="row">✓ Containers<div class="v">21/21</div></div>
+      <div class="row">✓ Backups<div class="v">2<span> tasks</span></div></div>
+      <div class="row">⚠ Updates<div class="v">2<span> behind</span></div></div>
+      <div class="row">✓ DNS<div class="v"></div></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="option" data-choice="problems" onclick="toggleSelect(this)" style="display:block">
+<h3>Problems in place — with the light gray border</h3><p>WAN down; 2 weak Wi-Fi clients; a switch firmware update; a hot disk; 2 stopped containers; a failed backup task.</p>
+<div class="eink g1">
+  <div class="hd"><div class="dt">Piątek, <span>18 grudnia</span></div><div class="tp">2°</div></div>
+  <div class="bd">
+    <div class="L"><div class="lb">Dziś</div><div class="t"><i></i>Zgłoszenie do księgowej</div><div class="t"><i></i>Zaplanować płatności</div><div class="lb">Wkrótce</div><div class="t"><i></i>Wystawić fakturę</div></div>
+    <div class="R">
+      <div class="lbl"><span>Network</span><span class="up">4/5 devices · ⚠ 5 alarms</span></div>
+      <div class="net"><div class="tile err"><div class="h"><svg class="ic"><use href="#i-wan"/></svg>offline</div><div class="big">99,02%</div><div class="m ">down 14 min</div></div><div class="tile warn"><div class="h"><svg class="ic"><use href="#i-wifi"/></svg>3 APs</div><div class="big">15<small> clients</small></div><div class="m w">2 weak</div></div><div class="tile warn"><div class="h"><svg class="ic"><use href="#i-lan"/></svg>2 sw.</div><div class="big">9<small> clients</small></div><div class="m w">1 FW update</div></div></div>
+      <div class="lbl sp"><span>NAS</span><span class="up">up 34 days · 41°C</span></div>
+      <div class="row">✓ Storage<div class="bar"><div class="f" style="width:73%"></div></div><div class="v">73%</div></div>
+      <div class="row">⚠ Disks<div class="v">4<span> · disk 2 at 52°C</span></div></div>
+      <div class="row err r2"><div class="l1">✕ Containers<div class="v">19/21</div></div><div class="l2">stopped: immich, paperless</div></div>
+      <div class="row err">✕ Backups<div class="v"><span>failed: Cloud</span></div></div>
+      <div class="row">⚠ Updates<div class="v">2<span> behind</span></div></div>
+      <div class="row">✓ DNS<div class="v"></div></div>
+    </div>
+  </div>
+</div>
+</div>
+

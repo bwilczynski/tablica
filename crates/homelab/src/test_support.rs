@@ -129,8 +129,9 @@ pub fn calm_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
     }
 }
 
-/// The mockup's healthy NAS: 21/21 containers, the fullest volume at 73%, and a
-/// backup in synoctl's permanent `checking` state (rated info).
+/// The mockup's healthy NAS: up 34 days at 41°C, 21/21 containers, the fullest
+/// volume at 73%, 2 of 5 containers behind on releases (info), and a backup in
+/// synoctl's permanent `checking` state (rated info, shown as ok).
 pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
     let ok = || {
         Some(AreaState {
@@ -149,8 +150,11 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
                 level: Level::Ok,
                 problems: vec!["checking: Backup to offsite".into()],
             }),
-            updates: ok(),
-            uptime_s: Some(100 * 3600),
+            updates: Some(AreaState {
+                level: Level::Info,
+                problems: vec!["app1 v1.0.0 → v1.1.0".into(), "app2 v1.0.0 → v1.1.0".into()],
+            }),
+            uptime_s: Some(34 * 86_400),
             temperature_c: Some(41),
             volume_used_pct: Some(73.0),
             disk_count: Some(4),
@@ -158,8 +162,8 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
             containers_running: Some((21, 21)),
             backup_tasks: Some(2),
             update_counts: Some(UpdatesCount {
-                behind: 0,
-                up_to_date: 5,
+                behind: 2,
+                up_to_date: 3,
                 total: 5,
             }),
             status_at: at,
@@ -254,8 +258,9 @@ pub fn sample_config() -> HomelabConfig {
 pub enum SampleState {
     /// The mockup's "everything works".
     Calm,
-    /// The mockup's "something is wrong": Internet 1 down, wired network and
-    /// containers in trouble, and a day overflowing into "+N więcej".
+    /// The mockup's "something is wrong": Internet 1 down, weak Wi-Fi
+    /// clients, the wired network, containers and a backup in trouble, a hot
+    /// NAS, and a day overflowing into "+N więcej".
     Problems,
     /// The mockup's "a source cannot be reached": the NAS fails, Twydo is stale.
     NoData,
@@ -350,8 +355,8 @@ fn busy_twydo(now: DateTime<Tz>) -> Stamped<TwydoSnapshot> {
     s
 }
 
-/// Internet 1 down since 14:20 with Internet 2 carrying the traffic, and the
-/// wired network in trouble.
+/// Internet 1 down since 14:20 with Internet 2 carrying the traffic, two
+/// weak Wi-Fi clients, and the wired network in trouble.
 fn problem_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
     let mut s = calm_unifi(now);
     let [primary, spare] = &mut s.data.wans[..] else {
@@ -364,14 +369,27 @@ fn problem_unifi(now: DateTime<Tz>) -> Stamped<UnifiSnapshot> {
     spare.idle = false;
     spare.connected = true;
     spare.latency_ms = Some(21);
+    s.data.wifi.level = Level::Info;
+    s.data.wifi.clients = Some(15);
+    s.data.wifi.poor_clients = vec!["Tablet".into(), "Speaker".into()];
+    s.data.alarms = Some(5);
     s.data.wired.level = Level::Warn;
     s.data.updates = Some(1);
     s
 }
 
-/// Two containers stopped.
+/// Two containers stopped, a failed backup task, and the NAS running hot.
 fn problem_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
     let mut s = calm_synology(now);
+    s.data.system = Some(AreaState {
+        level: Level::Warn,
+        problems: vec!["temperature warning".into()],
+    });
+    s.data.temperature_c = Some(58);
+    s.data.backups = Some(AreaState {
+        level: Level::Error,
+        problems: vec!["failed: Cloud".into()],
+    });
     s.data.containers = Some(AreaState {
         level: Level::Warn,
         // synoctl groups the names of one status into one line.

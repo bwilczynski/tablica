@@ -24,13 +24,6 @@ pub struct PiholeSnapshot {
     pub home_zone: Option<bool>,
 }
 
-impl PiholeSnapshot {
-    /// Whether the snapshot puts a card on the screen.
-    pub fn has_problem(&self) -> bool {
-        !self.blocking || self.home_zone == Some(false)
-    }
-}
-
 /// Runs the canary, then the blocking and home-zone lookups together. Fails
 /// when the canary gets no address; the error names only the server and the
 /// canary.
@@ -110,7 +103,6 @@ mod tests {
                 home_zone: Some(true)
             })
         );
-        assert!(!r.unwrap().has_problem());
     }
 
     #[tokio::test]
@@ -121,7 +113,7 @@ mod tests {
             vec![Action::Addrs(vec![Ipv4Addr::new(198, 51, 100, 7)])],
         );
         let r = run(s, Some(HOME)).await.0.unwrap();
-        assert!(!r.blocking && r.has_problem());
+        assert_eq!((r.blocking, r.home_zone), (false, Some(true)));
     }
 
     #[tokio::test]
@@ -136,8 +128,7 @@ mod tests {
         let mut s = healthy();
         s.insert(HOME, vec![Action::Rcode(3)]);
         let r = run(s, Some(HOME)).await.0.unwrap();
-        assert_eq!(r.home_zone, Some(false));
-        assert!(r.blocking && r.has_problem());
+        assert_eq!((r.blocking, r.home_zone), (true, Some(false)));
     }
 
     #[tokio::test]

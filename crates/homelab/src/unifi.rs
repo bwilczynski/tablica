@@ -11,8 +11,8 @@ use unifictl::unifi::client::UnifiClient;
 
 use crate::config::{UnifiAuth, UnifiConfig};
 
-/// An area's state. `Info` is history or something in progress: a `⚠` on its
-/// row, never a card.
+/// An area's state. `Info` is history or something in progress: a note on
+/// its tile or row, never a warning look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Level {
     Ok,
@@ -89,8 +89,6 @@ pub struct InProgress {
 
 /// unifictl's state for a device waiting to be adopted.
 const PENDING: &str = "pending";
-/// unifictl's state for a device taking new firmware.
-pub(crate) const UPGRADING: &str = "upgrading";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WifiState {
