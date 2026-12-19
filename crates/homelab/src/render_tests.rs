@@ -114,11 +114,11 @@ fn html(view: &View) -> String {
 fn labels_and_counts_come_from_the_view() {
     let calm = html(&state_view(SampleState::Calm));
     assert!(
-        calm.contains(r#"<div class="lbl"><div>Network</div><div class="up">5&#x2f;5 devices · ⚠ 3 alarms</div>"#),
+        calm.contains(r#"<div class="lbl"><div>Sieć</div><div class="up">5&#x2f;5 urządzeń · ⚠ 3 alarmy</div>"#),
         "{calm}"
     );
     assert!(
-        calm.contains(r#"<div class="lbl"><div>NAS</div><div class="nt"><div class="up">up 34 days</div><div class="up">·</div><div class="up tp">41°C</div></div>"#),
+        calm.contains(r#"<div class="lbl"><div>NAS</div><div class="nt"><div class="up">od 34 dni</div><div class="up">·</div><div class="up tp">41°C</div></div>"#),
         "{calm}"
     );
     assert!(calm.contains(r#"<div>Zaległe</div><div class="n">1</div>"#));
@@ -373,11 +373,11 @@ fn board_states_render() {
     assert_eq!(
         labels,
         [
-            ("Storage", Look::Ok),
-            ("Disks", Look::Error),
-            ("Containers", Look::Ok),
-            ("Backups", Look::Ok),
-            ("Updates", Look::Nodata),
+            ("Miejsce", Look::Ok),
+            ("Dyski", Look::Error),
+            ("Kontenery", Look::Ok),
+            ("Kopie zapasowe", Look::Ok),
+            ("Aktualizacje", Look::Nodata),
             ("DNS", Look::Ok),
         ]
     );
@@ -441,7 +441,7 @@ fn board_states_render() {
     let b = board(&v);
     let dns = b.rows.as_ref().unwrap().rows.last().unwrap();
     assert_eq!((dns.label.as_str(), dns.look), ("DNS", Look::Error));
-    assert_eq!(dns.line2.as_deref(), Some("Pi-hole not answering"));
+    assert_eq!(dns.line2.as_deref(), Some("Pi-hole nie odpowiada"));
     let px = pixels(&as_view(&v));
     let band = row_bands(b).last().unwrap().clone();
     assert_eq!(

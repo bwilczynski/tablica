@@ -1,5 +1,5 @@
 //! The right pane of the homelab dashboard: network tiles, NAS rows and the
-//! Twydo sync row, in English. The libraries decide each area's level; the
+//! Twydo sync row. The libraries decide each area's level; the
 //! board only draws it.
 
 use std::cmp::Reverse;
@@ -12,7 +12,7 @@ use tablica_core::cache::Stamped;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::tasks_view::COLUMN_PX;
-use crate::text::en;
+use crate::text::pl;
 use crate::unifi::{Level, UnifiSnapshot};
 
 // Mirrored by the `.R` styles in `templates/homelab.html`; keep them equal.
@@ -100,7 +100,7 @@ pub struct Board {
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Network {
-    /// "Network".
+    /// "Sieć".
     pub label: &'static str,
     /// Right of the label: devices and alarms, or how old the data is.
     pub note: Option<String>,
@@ -116,7 +116,7 @@ pub struct Tile {
     pub look: Look,
     pub top: String,
     pub big: String,
-    /// A small suffix after `big`: "clients".
+    /// A small suffix after `big`: "klientów".
     pub unit: Option<String>,
     pub foot: String,
 }
@@ -177,7 +177,7 @@ impl Row {
 /// What a configured source has to show.
 enum Source<'a, T> {
     Live(&'a T),
-    /// The latest poll failed; the last good data and "as of …".
+    /// The latest poll failed; the last good data and "stan na …".
     Stale(&'a T, String),
     /// Never fetched.
     Cold,
@@ -188,7 +188,7 @@ fn source<'a, T>(input: &SourceInput<'a, T>, now: DateTime<Tz>) -> Source<'a, T>
         Some(s) if !input.failing => Source::Live(&s.data),
         Some(s) => Source::Stale(
             &s.data,
-            en::as_of(
+            pl::as_of(
                 s.fetched_at.with_timezone(&now.timezone()),
                 now.date_naive(),
             ),
@@ -206,8 +206,8 @@ pub fn build_board(inputs: &HealthInputs) -> Board {
         network: inputs.unifi.as_ref().map(|u| network(u, inputs.now)),
         rows: row_section(inputs),
         twydo: inputs.twydo_sync.map(|headline| Row {
-            note: Some(headline.to_string()),
-            ..Row::new(Look::Warn, en::TWYDO_SYNC, "")
+            note: Some(pl::sync_headline(headline)),
+            ..Row::new(Look::Warn, pl::TWYDO_SYNC, "")
         }),
     };
     fit(&mut b);
@@ -218,12 +218,12 @@ pub fn build_board(inputs: &HealthInputs) -> Board {
 
 fn network(input: &SourceInput<UnifiSnapshot>, now: DateTime<Tz>) -> Network {
     let nodata = |note: String| Network {
-        label: en::NETWORK,
+        label: pl::NETWORK,
         note: Some(note),
         tiles: vec![
-            nodata_tile("wan", en::WAN),
-            nodata_tile("wifi", en::WIFI),
-            nodata_tile("lan", en::LAN),
+            nodata_tile("wan", pl::WAN),
+            nodata_tile("wifi", pl::WIFI),
+            nodata_tile("lan", pl::LAN),
         ],
         strip: None,
     };
@@ -231,14 +231,14 @@ fn network(input: &SourceInput<UnifiSnapshot>, now: DateTime<Tz>) -> Network {
         Source::Live(u) => {
             let primary = primary_wan(u);
             Network {
-                label: en::NETWORK,
+                label: pl::NETWORK,
                 note: network_note(u),
                 tiles: vec![wan_tile(u, primary, now), wifi_tile(u), lan_tile(u)],
                 strip: strip(u, primary),
             }
         }
         Source::Stale(_, as_of) => nodata(as_of),
-        Source::Cold => nodata(en::NO_DATA.to_string()),
+        Source::Cold => nodata(pl::NO_DATA.to_string()),
     }
 }
 
@@ -247,22 +247,22 @@ fn nodata_tile(icon: &'static str, top: &str) -> Tile {
         icon,
         look: Look::Nodata,
         top: top.to_string(),
-        big: en::DASH.to_string(),
+        big: pl::DASH.to_string(),
         unit: None,
-        foot: en::NO_DATA.to_string(),
+        foot: pl::NO_DATA.to_string(),
     }
 }
 
-/// "5/5 devices · ⚠ 3 alarms"; parts not known are left out.
+/// "5/5 urządzeń · ⚠ 3 alarmy"; parts not known are left out.
 fn network_note(u: &UnifiSnapshot) -> Option<String> {
     let mut parts = Vec::new();
     if let (Some(on), Some(total)) = (u.devices.online, u.devices.total) {
-        parts.push(en::devices(on, total));
+        parts.push(pl::devices(on, total));
     }
     if let Some(n) = u.alarms.filter(|&n| n > 0) {
-        parts.push(en::alarms(n));
+        parts.push(pl::alarms(n));
     }
-    join(parts, en::SEP)
+    join(parts, pl::SEP)
 }
 
 /// The tile's WAN: the first not idle in controller order; with all idle, the
@@ -277,13 +277,13 @@ fn primary_wan(u: &UnifiSnapshot) -> Option<usize> {
 
 fn wan_tile(u: &UnifiSnapshot, primary: Option<usize>, now: DateTime<Tz>) -> Tile {
     let Some(i) = primary else {
-        return nodata_tile("wan", en::WAN);
+        return nodata_tile("wan", pl::WAN);
     };
     let w = &u.wans[i];
     let look = Look::of(w.level);
     let big = w
         .availability
-        .map_or_else(|| en::DASH.to_string(), en::pct2);
+        .map_or_else(|| pl::DASH.to_string(), pl::pct2);
     if !w.connected && !w.idle {
         let spare = u
             .wans
@@ -291,64 +291,64 @@ fn wan_tile(u: &UnifiSnapshot, primary: Option<usize>, now: DateTime<Tz>) -> Til
             .enumerate()
             .find(|(j, o)| *j != i && o.connected);
         let foot = match (spare, w.down_since) {
-            (Some((_, o)), _) => en::via(&o.name),
-            (None, Some(t)) => en::down((now.with_timezone(&Utc) - t).num_seconds()),
-            (None, None) => en::PROBLEM.to_string(),
+            (Some((_, o)), _) => pl::via(&o.name),
+            (None, Some(t)) => pl::since((now.with_timezone(&Utc) - t).num_seconds()),
+            (None, None) => pl::PROBLEM.to_string(),
         };
         return Tile {
             icon: "wan",
             look: Look::Error,
-            top: en::OFFLINE.to_string(),
+            top: pl::OFFLINE.to_string(),
             big,
             unit: None,
             foot,
         };
     }
     if look == Look::Nodata {
-        return nodata_tile("wan", en::WAN);
+        return nodata_tile("wan", pl::WAN);
     }
-    let outages = (w.outages_24h > 0).then(|| en::outages(w.outages_24h));
+    let outages = (w.outages_24h > 0).then(|| pl::outages(w.outages_24h));
     let foot = match look {
-        Look::Warn | Look::Error => outages.unwrap_or_else(|| en::PROBLEM.to_string()),
+        Look::Warn | Look::Error => outages.unwrap_or_else(|| pl::PROBLEM.to_string()),
         Look::Info if outages.is_some() => outages.unwrap_or_default(),
-        _ => w.uptime_s.map(en::up).unwrap_or_default(),
+        _ => w.uptime_s.map(pl::since).unwrap_or_default(),
     };
     Tile {
         icon: "wan",
         look,
-        top: w.latency_ms.map_or_else(|| en::WAN.to_string(), en::ms),
+        top: w.latency_ms.map_or_else(|| pl::WAN.to_string(), pl::ms),
         big,
         unit: None,
         foot,
     }
 }
 
-/// The big client count and its "clients" suffix.
+/// The big client count and its "klientów" suffix.
 fn client_count(n: Option<usize>) -> (String, Option<String>) {
     match n {
-        Some(n) => (n.to_string(), Some(en::clients(n).to_string())),
-        None => (en::DASH.to_string(), None),
+        Some(n) => (n.to_string(), Some(pl::clients(n).to_string())),
+        None => (pl::DASH.to_string(), None),
     }
 }
 
 fn wifi_tile(u: &UnifiSnapshot) -> Tile {
     let look = Look::of(u.wifi.level);
     if look == Look::Nodata {
-        return nodata_tile("wifi", en::WIFI);
+        return nodata_tile("wifi", pl::WIFI);
     }
     let weak = u.wifi.poor_clients.len();
     let foot = if look.is_problem() {
-        en::PROBLEM.to_string()
+        pl::PROBLEM.to_string()
     } else if weak > 0 {
-        en::weak(weak)
+        pl::weak(weak)
     } else {
-        en::SIGNAL_OK.to_string()
+        pl::SIGNAL_OK.to_string()
     };
     let (big, unit) = client_count(u.wifi.clients);
     Tile {
         icon: "wifi",
         look,
-        top: en::aps(u.wifi.access_points),
+        top: pl::aps(u.wifi.access_points),
         big,
         unit,
         foot,
@@ -360,19 +360,19 @@ fn wifi_tile(u: &UnifiSnapshot) -> Tile {
 fn lan_tile(u: &UnifiSnapshot) -> Tile {
     let look = Look::of(u.wired.level);
     if look == Look::Nodata {
-        return nodata_tile("lan", en::LAN);
+        return nodata_tile("lan", pl::LAN);
     }
     let foot = match u.updates {
-        _ if look.is_problem() => en::PROBLEM.to_string(),
-        Some(n) if n > 0 => en::fw_updates(n),
-        Some(_) => en::FIRMWARE_OK.to_string(),
-        None => en::FIRMWARE_UNKNOWN.to_string(),
+        _ if look.is_problem() => pl::PROBLEM.to_string(),
+        Some(n) if n > 0 => pl::fw_updates(n),
+        Some(_) => pl::FIRMWARE_OK.to_string(),
+        None => pl::FIRMWARE_UNKNOWN.to_string(),
     };
     let (big, unit) = client_count(u.wired.clients);
     Tile {
         icon: "lan",
         look,
-        top: en::switches(u.wired.switches),
+        top: pl::switches(u.wired.switches),
         big,
         unit,
         foot,
@@ -389,11 +389,11 @@ fn strip(u: &UnifiSnapshot, primary: Option<usize>) -> Option<Strip> {
             continue;
         }
         let text = if !w.connected {
-            en::wan_offline(&w.name)
+            pl::wan_offline(&w.name)
         } else if w.outages_24h > 0 {
-            en::named(&w.name, &en::outages(w.outages_24h))
+            pl::named(&w.name, &pl::outages(w.outages_24h))
         } else {
-            en::named(&w.name, en::PROBLEM)
+            pl::named(&w.name, pl::PROBLEM)
         };
         parts.push((look, text));
     }
@@ -406,10 +406,10 @@ fn strip(u: &UnifiSnapshot, primary: Option<usize>) -> Option<Strip> {
         v.iter().map(String::as_str).collect()
     }
     if !d.offline.is_empty() {
-        parts.push((devices, en::listed(en::OFFLINE, &names(&d.offline))));
+        parts.push((devices, pl::listed(pl::DISCONNECTED, &names(&d.offline))));
     }
     if !d.pending.is_empty() {
-        parts.push((devices, en::listed(en::PENDING, &names(&d.pending))));
+        parts.push((devices, pl::listed(pl::PENDING, &names(&d.pending))));
     }
     // By state, in the order first seen: "upgrading: a, b".
     let mut states: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -420,7 +420,7 @@ fn strip(u: &UnifiSnapshot, primary: Option<usize>) -> Option<Strip> {
         }
     }
     for (state, names) in states {
-        parts.push((Look::Info, en::listed(state, &names)));
+        parts.push((Look::Info, pl::listed(pl::device_state(state), &names)));
     }
     parts.sort_by_key(|(look, _)| Reverse(look.rank()));
     let look = parts.first()?.0;
@@ -430,7 +430,7 @@ fn strip(u: &UnifiSnapshot, primary: Option<usize>) -> Option<Strip> {
             .into_iter()
             .map(|(_, t)| t)
             .collect::<Vec<_>>()
-            .join(en::SEP),
+            .join(pl::SEP),
     })
 }
 
@@ -443,7 +443,7 @@ fn row_section(inputs: &HealthInputs) -> Option<RowSection> {
         .map(|p| dns_row(p, inputs.pihole_home));
     let Some(nas) = &inputs.synology else {
         return dns.map(|d| RowSection {
-            label: en::DNS,
+            label: pl::DNS,
             note: None,
             temp: None,
             hot: false,
@@ -453,10 +453,10 @@ fn row_section(inputs: &HealthInputs) -> Option<RowSection> {
     let (note, temp, hot, mut rows) = match source(nas, inputs.now) {
         Source::Live(s) => (
             match &s.system {
-                Some(a) if a.level == Level::Unknown => Some(en::NO_DATA.to_string()),
-                _ => s.uptime_s.map(en::up),
+                Some(a) if a.level == Level::Unknown => Some(pl::NO_DATA.to_string()),
+                _ => s.uptime_s.map(pl::since),
             },
-            s.temperature_c.map(en::deg),
+            s.temperature_c.map(pl::deg),
             s.system.as_ref().is_some_and(|a| a.level == Level::Warn),
             nas_rows(s),
         ),
@@ -467,15 +467,15 @@ fn row_section(inputs: &HealthInputs) -> Option<RowSection> {
             nas_rows(s).iter().map(|r| Row::nodata(&r.label)).collect(),
         ),
         Source::Cold => (
-            Some(en::NO_DATA.to_string()),
+            Some(pl::NO_DATA.to_string()),
             None,
             false,
             [
-                en::STORAGE,
-                en::DISKS,
-                en::CONTAINERS,
-                en::BACKUPS,
-                en::UPDATES,
+                pl::STORAGE,
+                pl::DISKS,
+                pl::CONTAINERS,
+                pl::BACKUPS,
+                pl::UPDATES,
             ]
             .map(Row::nodata)
             .to_vec(),
@@ -483,7 +483,7 @@ fn row_section(inputs: &HealthInputs) -> Option<RowSection> {
     };
     rows.extend(dns);
     Some(RowSection {
-        label: en::NAS,
+        label: pl::NAS,
         note,
         temp,
         hot,
@@ -494,7 +494,7 @@ fn row_section(inputs: &HealthInputs) -> Option<RowSection> {
 /// Storage, Disks, Containers, Backups, Updates; an area the NAS does not
 /// report is left out.
 fn nas_rows(s: &SynologySnapshot) -> Vec<Row> {
-    let storage = area_row(en::STORAGE, &s.volumes, s.volume_used_pct.map(en::pct0)).map(|r| Row {
+    let storage = area_row(pl::STORAGE, &s.volumes, s.volume_used_pct.map(pl::pct0)).map(|r| Row {
         bar_pct: s
             .volume_used_pct
             .filter(|_| r.look != Look::Nodata)
@@ -502,18 +502,18 @@ fn nas_rows(s: &SynologySnapshot) -> Vec<Row> {
         ..r
     });
     let disks = s.disk_count.map(|n| match s.hottest_disk_c {
-        Some(c) => format!("{n}{}{}", en::SEP, en::deg(c)),
+        Some(c) => format!("{n}{}{}", pl::SEP, pl::deg(c)),
         None => n.to_string(),
     });
     [
         storage,
-        area_row(en::DISKS, &s.disks, disks),
+        area_row(pl::DISKS, &s.disks, disks),
         area_row(
-            en::CONTAINERS,
+            pl::CONTAINERS,
             &s.containers,
-            s.containers_running.map(|(r, t)| en::ratio(r, t)),
+            s.containers_running.map(|(r, t)| pl::ratio(r, t)),
         ),
-        area_row(en::BACKUPS, &s.backups, s.backup_tasks.map(en::tasks)),
+        area_row(pl::BACKUPS, &s.backups, s.backup_tasks.map(pl::tasks)),
         updates_row(s),
     ]
     .into_iter()
@@ -526,14 +526,20 @@ fn nas_rows(s: &SynologySnapshot) -> Vec<Row> {
 fn area_row(label: &str, area: &Option<AreaState>, value: Option<String>) -> Option<Row> {
     let a = area.as_ref()?;
     let look = Look::of(a.level);
-    let problems = join(a.problems.clone(), en::PROBLEM_SEP);
+    let problems = join(
+        a.problems
+            .iter()
+            .map(|p| pl::nas_problem(label, p))
+            .collect(),
+        pl::PROBLEM_SEP,
+    );
     Some(Row {
         note: problems.clone().filter(|_| look == Look::Info),
         line2: problems.filter(|_| look.is_problem()),
         ..Row::new(
             look,
             label,
-            value.unwrap_or_else(|| en::UNKNOWN.to_string()),
+            value.unwrap_or_else(|| pl::UNKNOWN.to_string()),
         )
     })
 }
@@ -543,34 +549,40 @@ fn updates_row(s: &SynologySnapshot) -> Option<Row> {
     let look = Look::of(a.level);
     if look.is_problem() {
         let value = s.update_counts.map_or_else(
-            || en::UNKNOWN.to_string(),
+            || pl::UNKNOWN.to_string(),
             |c| {
                 if c.behind > 0 {
-                    en::behind(c.behind)
+                    pl::behind(c.behind)
                 } else {
-                    en::ratio(c.up_to_date, c.total)
+                    pl::ratio(c.up_to_date, c.total)
                 }
             },
         );
         return Some(Row {
-            line2: join(a.problems.clone(), en::PROBLEM_SEP),
-            ..Row::new(look, en::UPDATES, value)
+            line2: join(
+                a.problems
+                    .iter()
+                    .map(|p| pl::nas_problem(pl::UPDATES, p))
+                    .collect(),
+                pl::PROBLEM_SEP,
+            ),
+            ..Row::new(look, pl::UPDATES, value)
         });
     }
     // Ok or info from here: synoctl's level is the look, the counts the text.
     let c = match s.update_counts {
         Some(c) if look != Look::Nodata => c,
-        _ => return Some(Row::new(Look::Nodata, en::UPDATES, en::UNKNOWN)),
+        _ => return Some(Row::new(Look::Nodata, pl::UPDATES, pl::UNKNOWN)),
     };
     if c.total == 0 {
         return None;
     }
     if c.behind > 0 {
-        return Some(Row::new(look, en::UPDATES, en::behind(c.behind)));
+        return Some(Row::new(look, pl::UPDATES, pl::behind(c.behind)));
     }
     Some(Row {
-        note: (c.up_to_date < c.total).then(|| en::unchecked(c.total - c.up_to_date)),
-        ..Row::new(look, en::UPDATES, en::ratio(c.up_to_date, c.total))
+        note: (c.up_to_date < c.total).then(|| pl::unchecked(c.total - c.up_to_date)),
+        ..Row::new(look, pl::UPDATES, pl::ratio(c.up_to_date, c.total))
     })
 }
 
@@ -579,19 +591,19 @@ fn dns_row(input: &SourceInput<PiholeSnapshot>, home: Option<&str>) -> Row {
     let p = match input.data {
         _ if input.failing => {
             return Row {
-                line2: Some(en::PIHOLE_DOWN.to_string()),
-                ..Row::new(Look::Error, en::DNS, "")
+                line2: Some(pl::PIHOLE_DOWN.to_string()),
+                ..Row::new(Look::Error, pl::DNS, "")
             };
         }
-        None => return Row::nodata(en::DNS),
+        None => return Row::nodata(pl::DNS),
         Some(s) => &s.data,
     };
     let mut problems = Vec::new();
     if !p.blocking {
-        problems.push(en::BLOCKING_OFF.to_string());
+        problems.push(pl::BLOCKING_OFF.to_string());
     }
     if p.home_zone == Some(false) {
-        problems.push(en::home_zone(home.unwrap_or(en::UNKNOWN)));
+        problems.push(pl::home_zone(home.unwrap_or(pl::UNKNOWN)));
     }
     let look = if problems.is_empty() {
         Look::Ok
@@ -599,8 +611,8 @@ fn dns_row(input: &SourceInput<PiholeSnapshot>, home: Option<&str>) -> Row {
         Look::Warn
     };
     Row {
-        line2: join(problems, en::PROBLEM_SEP),
-        ..Row::new(look, en::DNS, "")
+        line2: join(problems, pl::PROBLEM_SEP),
+        ..Row::new(look, pl::DNS, "")
     }
 }
 

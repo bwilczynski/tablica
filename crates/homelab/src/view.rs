@@ -25,7 +25,7 @@ pub struct HomelabView {
     pub header: Option<Header>,
     /// `None` when Twydo is not configured.
     pub tasks: Option<TaskColumn>,
-    /// The status board, in English. `None` when no health source is
+    /// The status board. `None` when no health source is
     /// configured and Twydo needs no attention.
     pub right: Option<Board>,
 }
@@ -34,7 +34,7 @@ pub struct HomelabView {
 /// is passed for it, so the dashboard can pass every cache as is.
 ///
 /// Twydo and weather freshness come from their age alone; UniFi and Synology
-/// also need whether the latest poll failed, which turns them into "no data".
+/// also need whether the latest poll failed, which turns them into "brak danych".
 /// Pi-hole needs it too: a failing Pi-hole is an error row.
 pub struct ViewInputs<'a> {
     pub twydo: Option<&'a Stamped<TwydoSnapshot>>,
@@ -199,7 +199,13 @@ mod tests {
         let labels: Vec<&str> = rows.rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(
             labels,
-            ["Storage", "Disks", "Containers", "Backups", "Updates"]
+            [
+                "Miejsce",
+                "Dyski",
+                "Kontenery",
+                "Kopie zapasowe",
+                "Aktualizacje"
+            ]
         );
     }
 
@@ -228,8 +234,8 @@ mod tests {
         let right = v.right.unwrap();
         assert_eq!((right.network.as_ref(), right.rows.as_ref()), (None, None));
         let row = right.twydo.unwrap();
-        assert_eq!(row.label, "Twydo sync");
-        assert_eq!(row.note.as_deref(), Some("Sync stalled"));
+        assert_eq!(row.label, "Synchr. Twydo");
+        assert_eq!(row.note.as_deref(), Some("Synchronizacja wstrzymana"));
         assert_eq!(row.line2, None);
     }
 

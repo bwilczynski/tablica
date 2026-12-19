@@ -165,36 +165,35 @@ pub fn precip(kind: PrecipKind, at: NaiveTime) -> String {
     format!("{word} od {}", hhmm(at))
 }
 
-// ---- right pane: status board, in English ---------------------------------
+// ---- right pane: status board ---------------------------------
 
-/// The status board's strings. The right pane is in English; everything else
-/// stays Polish.
-pub(crate) mod en {
+/// Polish strings fitted to the status board.
+pub(crate) mod pl {
     use chrono::{DateTime, NaiveDate};
     use chrono_tz::Tz;
 
-    pub const NETWORK: &str = "Network";
+    pub const NETWORK: &str = "Sieć";
     pub const NAS: &str = "NAS";
-    pub const STORAGE: &str = "Storage";
-    pub const DISKS: &str = "Disks";
-    pub const CONTAINERS: &str = "Containers";
-    pub const BACKUPS: &str = "Backups";
-    pub const UPDATES: &str = "Updates";
+    pub const STORAGE: &str = "Miejsce";
+    pub const DISKS: &str = "Dyski";
+    pub const CONTAINERS: &str = "Kontenery";
+    pub const BACKUPS: &str = "Kopie zapasowe";
+    pub const UPDATES: &str = "Aktualizacje";
     pub const DNS: &str = "DNS";
-    pub const TWYDO_SYNC: &str = "Twydo sync";
+    pub const TWYDO_SYNC: &str = "Synchr. Twydo";
     /// A no-data tile's line 1, in place of the numbers.
     pub const WAN: &str = "WAN";
     pub const WIFI: &str = "Wi-Fi";
     pub const LAN: &str = "LAN";
-    pub const OFFLINE: &str = "offline";
-    pub const NO_DATA: &str = "no data";
-    pub const SIGNAL_OK: &str = "signal OK";
-    pub const FIRMWARE_OK: &str = "firmware OK";
+    pub const OFFLINE: &str = "awaria";
+    pub const NO_DATA: &str = "brak danych";
+    pub const SIGNAL_OK: &str = "sygnał OK";
+    pub const FIRMWARE_OK: &str = "FW OK";
     /// The wired tile's line 3 when the firmware updates could not be read.
-    pub const FIRMWARE_UNKNOWN: &str = "firmware ?";
+    pub const FIRMWARE_UNKNOWN: &str = "FW ?";
     pub const PROBLEM: &str = "problem";
-    pub const PIHOLE_DOWN: &str = "Pi-hole not answering";
-    pub const BLOCKING_OFF: &str = "blocking off";
+    pub const PIHOLE_DOWN: &str = "Pi-hole nie odpowiada";
+    pub const BLOCKING_OFF: &str = "blokowanie wyłączone";
     /// A value that could not be read.
     pub const UNKNOWN: &str = "?";
     /// A big number that could not be read.
@@ -204,17 +203,28 @@ pub(crate) mod en {
     /// Between an area's problem lines on a row's second line.
     pub const PROBLEM_SEP: &str = "; ";
     /// The strip's label for devices waiting to be adopted.
-    pub const PENDING: &str = "pending";
+    pub const PENDING: &str = "oczekują na adopcję";
+    pub const DISCONNECTED: &str = "brak łączności";
 
-    fn counted(n: usize, one: &str, many: &str) -> String {
-        format!("{n} {}", if n == 1 { one } else { many })
+    fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+        if n == 1 {
+            one
+        } else if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) {
+            few
+        } else {
+            many
+        }
     }
 
-    /// The largest whole unit: "14 min", "5 h", "1 day", "12 days"; never "0 min".
+    fn counted(n: usize, one: &str, few: &str, many: &str) -> String {
+        format!("{n} {}", plural(n, one, few, many))
+    }
+
+    /// The largest whole unit: "14 min", "5 h", "1 dzień", "12 dni"; never "0 min".
     pub fn uptime(secs: i64) -> String {
         let secs = secs.max(0);
         if secs >= 86_400 {
-            counted((secs / 86_400) as usize, "day", "days")
+            counted((secs / 86_400) as usize, "dzień", "dni", "dni")
         } else if secs >= 3600 {
             format!("{} h", secs / 3600)
         } else {
@@ -222,21 +232,20 @@ pub(crate) mod en {
         }
     }
 
-    /// "up 12 days"
-    pub fn up(secs: i64) -> String {
-        format!("up {}", uptime(secs))
+    /// "od 12 dni"
+    pub fn since(secs: i64) -> String {
+        if (86_400..172_800).contains(&secs) {
+            "od 1 dnia".to_string()
+        } else {
+            format!("od {}", uptime(secs))
+        }
     }
 
-    /// "down 14 min"
-    pub fn down(secs: i64) -> String {
-        format!("down {}", uptime(secs))
-    }
-
-    /// "99.98%"; a full "100%" without decimals, which would not fit a tile.
+    /// "99,98%"; a full "100%" without decimals, which would not fit a tile.
     pub fn pct2(pct: f64) -> String {
         match format!("{pct:.2}") {
             s if s == "100.00" => "100%".to_string(),
-            s => format!("{s}%"),
+            s => format!("{}%", s.replace('.', ",")),
         }
     }
 
@@ -255,54 +264,54 @@ pub(crate) mod en {
         format!("{c}°C")
     }
 
-    /// "1 AP", "3 APs"
+    /// "1 AP", "3 AP"
     pub fn aps(n: usize) -> String {
-        counted(n, "AP", "APs")
+        format!("{n} AP")
     }
 
-    /// "2 sw."
+    /// "2 przeł."
     pub fn switches(n: usize) -> String {
-        format!("{n} sw.")
+        format!("{n} przeł.")
     }
 
-    /// The word after a client count: "client", "clients".
+    /// The word after a client count: "klient", "klientów".
     pub fn clients(n: usize) -> &'static str {
-        if n == 1 { "client" } else { "clients" }
+        if n == 1 { "klient" } else { "klientów" }
     }
 
-    /// "2 weak"
+    /// "2 słabych"
     pub fn weak(n: usize) -> String {
-        format!("{n} weak")
+        format!("{n} {}", if n == 1 { "słaby" } else { "słabych" })
     }
 
-    /// "1 FW update", "2 FW updates"
+    /// "1 akt. FW", "2 akt. FW"
     pub fn fw_updates(n: usize) -> String {
-        counted(n, "FW update", "FW updates")
+        format!("{n} akt. FW")
     }
 
-    /// "5/5 devices"
+    /// "5/5 urządzeń"
     pub fn devices(online: usize, total: usize) -> String {
-        format!("{online}/{total} devices")
+        format!("{online}/{total} urządzeń")
     }
 
-    /// "⚠ 1 alarm", "⚠ 3 alarms"
+    /// "⚠ 1 alarm", "⚠ 3 alarmy"
     pub fn alarms(n: usize) -> String {
-        format!("⚠ {}", counted(n, "alarm", "alarms"))
+        format!("⚠ {}", counted(n, "alarm", "alarmy", "alarmów"))
     }
 
-    /// "1 task", "2 tasks"
+    /// "1 zadanie", "2 zadania"
     pub fn tasks(n: usize) -> String {
-        counted(n, "task", "tasks")
+        counted(n, "zadanie", "zadania", "zadań")
     }
 
-    /// "2 behind"
+    /// "2 do aktualizacji"
     pub fn behind(n: usize) -> String {
-        format!("{n} behind")
+        format!("{n} do aktualizacji")
     }
 
-    /// "2 unchecked": containers whose release could not be looked up.
+    /// "2 niesprawdz.": containers whose release could not be looked up.
     pub fn unchecked(n: usize) -> String {
-        format!("{n} unchecked")
+        format!("{n} niesprawdz.")
     }
 
     /// "19/21"
@@ -310,121 +319,263 @@ pub(crate) mod en {
         format!("{n}/{total}")
     }
 
-    /// "as of 14:05" today, "as of 17.12" from an earlier day.
+    /// "stan na 14:05" today, "stan na 17.12" from an earlier day.
     pub fn as_of(at: DateTime<Tz>, today: NaiveDate) -> String {
         if at.date_naive() == today {
-            format!("as of {}", at.format("%H:%M"))
+            format!("stan na {}", at.format("%H:%M"))
         } else {
-            format!("as of {}", at.format("%d.%m"))
+            format!("stan na {}", at.format("%d.%m"))
         }
     }
 
-    /// "via Internet 2"
+    /// "→ Internet 2"
     pub fn via(name: &str) -> String {
-        format!("via {name}")
+        format!("→ {name}")
     }
 
-    /// "1 outage", "2 outages"
+    /// "1 przerwa", "2 przerwy"
     pub fn outages(n: usize) -> String {
-        counted(n, "outage", "outages")
+        counted(n, "przerwa", "przerwy", "przerw")
     }
 
-    /// "Internet 2 offline"
+    /// "Internet 2: awaria"
     pub fn wan_offline(name: &str) -> String {
-        format!("{name} {OFFLINE}")
+        named(name, OFFLINE)
     }
 
-    /// "Internet 2: 2 outages"
+    /// "Internet 2: 2 przerwy"
     pub fn named(name: &str, what: &str) -> String {
         format!("{name}: {what}")
     }
 
-    /// "offline: Garage AP, Attic SW"
+    /// "brak łączności: Garage AP, Attic SW"
     pub fn listed(label: &str, names: &[&str]) -> String {
         format!("{label}: {}", names.join(", "))
     }
 
-    /// "home zone missing: nas.home.example"
+    /// "brak strefy lokalnej: nas.home.example"
     pub fn home_zone(name: &str) -> String {
-        format!("home zone missing: {name}")
+        format!("brak strefy lokalnej: {name}")
+    }
+
+    /// UniFi uses these state names in both live and cached snapshots.
+    pub fn device_state(state: &str) -> &str {
+        match state {
+            "upgrading" => "aktualizacja",
+            "provisioning" => "konfiguracja",
+            "adopting" => "adopcja",
+            _ => state,
+        }
+    }
+
+    /// synoctl supplies English problem lines. Translate their known formats
+    /// at display time, preserving identifiers, versions and unfamiliar text.
+    pub fn nas_problem(area: &str, problem: &str) -> String {
+        if matches!(area, CONTAINERS | BACKUPS | UPDATES) {
+            if let Some((state, names)) = problem.split_once(": ") {
+                let label = match state {
+                    "dead" => "awaria",
+                    "restarting" => "restart",
+                    "paused" => "wstrzymane",
+                    "stopped" => "zatrzymane",
+                    "failed" => "nieudane",
+                    "canceled" => "anulowane",
+                    "error" => "błąd",
+                    "warning" => "ostrzeżenie",
+                    "suspended" => "wstrzymane",
+                    "result unknown" => "nieznany wynik",
+                    "checking" => "sprawdzanie",
+                    "cannot read releases" => "nie można odczytać wydań",
+                    _ => state,
+                };
+                return named(label, names);
+            }
+        } else if area == STORAGE || area == DISKS {
+            if let Some((id, usage)) = problem.split_once("% used (") {
+                if let Some((used, total)) = usage.split_once(" of ") {
+                    return format!("{id}% zajęte ({used} z {total}");
+                }
+            }
+            let (status_line, suffix) = problem
+                .split_once(" (")
+                .map_or((problem, None), |(line, suffix)| (line, Some(suffix)));
+            if let Some((name, status)) = status_line.rsplit_once(' ') {
+                let label = match status {
+                    "repairing" => "naprawa",
+                    "degraded" => "degradacja",
+                    "crashed" => "awaria",
+                    "unknown" => "nieznany stan",
+                    "warning" => "ostrzeżenie",
+                    "failing" => "usterka",
+                    "critical" => "stan krytyczny",
+                    _ => return problem.to_string(),
+                };
+                let name = name
+                    .strip_prefix("pool ")
+                    .map_or_else(|| name.to_string(), |id| format!("pula {id}"));
+                let mut translated = named(&name, label);
+                if let Some(suffix) = suffix {
+                    translated.push_str(" (");
+                    translated.push_str(suffix);
+                }
+                return translated;
+            }
+        }
+        problem.to_string()
+    }
+
+    /// Twydo's headline is supplied by the gateway, including list names.
+    pub fn sync_headline(headline: &str) -> String {
+        let translated = match headline {
+            "Sync failing" => "Błąd synchronizacji",
+            "Sync stalled" => "Synchronizacja wstrzymana",
+            "Sync is off" => "Synchronizacja wyłączona",
+            "List discovery failed" => "Nie udało się pobrać list",
+            "1 conflict" => "1 konflikt",
+            _ => {
+                if let Some(n) = headline
+                    .strip_suffix(" conflicts")
+                    .and_then(|n| n.parse().ok())
+                {
+                    return counted(n, "konflikt", "konflikty", "konfliktów");
+                }
+                if let Some(n) = headline
+                    .strip_suffix(" lists were emptied")
+                    .and_then(|n| n.parse().ok())
+                {
+                    return format!("Opróżniono {}", counted(n, "listę", "listy", "list"));
+                }
+                if let Some(name) = headline.strip_suffix(" was emptied on the server") {
+                    return format!("Opróżniono {name} na serwerze");
+                }
+                if let Some(name) = headline.strip_suffix(" was emptied here") {
+                    return format!("Opróżniono {name} lokalnie");
+                }
+                if let Some(detail) = headline.strip_prefix("Sync stalled: ") {
+                    return named("Synchronizacja wstrzymana", detail);
+                }
+                return headline.to_string();
+            }
+        };
+        translated.to_string()
     }
 }
 
 #[cfg(test)]
-mod en_tests {
-    use super::en;
+mod pl_tests {
+    use super::pl;
     use chrono::{NaiveDate, TimeZone};
     use chrono_tz::Europe::Warsaw;
 
     #[test]
-    fn en_formatters() {
+    fn source_messages_preserve_identifiers() {
+        for (area, source, expected) in [
+            (
+                pl::STORAGE,
+                "pool reuse_1 degraded (volume_1)",
+                "pula reuse_1: degradacja (volume_1)",
+            ),
+            (
+                pl::STORAGE,
+                "volume_1 95% used (9 TB of 10 TB)",
+                "volume_1 95% zajęte (9 TB z 10 TB)",
+            ),
+            (pl::DISKS, "sda failing", "sda: usterka"),
+            (pl::DISKS, "sda 60°C", "sda 60°C"),
+            (pl::CONTAINERS, "paused: stopped", "wstrzymane: stopped"),
+            (pl::UPDATES, "app v1 → v2", "app v1 → v2"),
+        ] {
+            assert_eq!(pl::nas_problem(area, source), expected);
+        }
+        assert_eq!(pl::sync_headline("22 conflicts"), "22 konflikty");
+        assert_eq!(
+            pl::sync_headline("12 lists were emptied"),
+            "Opróżniono 12 list"
+        );
+        assert_eq!(pl::sync_headline("Sync failing"), "Błąd synchronizacji");
+        assert_eq!(
+            pl::sync_headline("\"Tasks\" was emptied on the server"),
+            "Opróżniono \"Tasks\" na serwerze"
+        );
+        assert_eq!(pl::sync_headline("Unknown headline"), "Unknown headline");
+        assert_eq!(pl::device_state("provisioning"), "konfiguracja");
+        assert_eq!(pl::device_state("adopting"), "adopcja");
+    }
+
+    #[test]
+    fn pl_formatters() {
         for (secs, want) in [
             (14 * 60, "14 min"),
             (5 * 3600, "5 h"),
-            (86_400, "1 day"),
-            (12 * 86_400, "12 days"),
+            (86_400, "1 dzień"),
+            (12 * 86_400, "12 dni"),
             (59, "1 min"),
             (3599, "59 min"),
             (86_399, "23 h"),
         ] {
-            assert_eq!(en::uptime(secs), want, "{secs}");
+            assert_eq!(pl::uptime(secs), want, "{secs}");
         }
-        assert_eq!(en::up(12 * 86_400), "up 12 days");
-        assert_eq!(en::down(14 * 60), "down 14 min");
-        assert_eq!(en::pct2(99.98), "99.98%");
+        assert_eq!(pl::since(12 * 86_400), "od 12 dni");
+        assert_eq!(pl::since(14 * 60), "od 14 min");
+        assert_eq!(pl::since(86_400), "od 1 dnia");
+        assert_eq!(pl::pct2(99.98), "99,98%");
         // "100.00%" does not fit a tile.
-        assert_eq!(en::pct2(100.0), "100%");
-        assert_eq!(en::pct2(99.999), "100%");
-        assert_eq!(en::pct0(73.0), "73%");
-        assert_eq!(en::aps(1), "1 AP");
-        assert_eq!(en::aps(3), "3 APs");
-        assert_eq!(en::switches(2), "2 sw.");
-        assert_eq!(en::clients(1), "client");
-        assert_eq!(en::clients(17), "clients");
-        assert_eq!(en::weak(2), "2 weak");
-        assert_eq!(en::fw_updates(1), "1 FW update");
-        assert_eq!(en::fw_updates(2), "2 FW updates");
-        assert_eq!(en::devices(5, 5), "5/5 devices");
-        assert_eq!(en::alarms(1), "⚠ 1 alarm");
-        assert_eq!(en::alarms(3), "⚠ 3 alarms");
-        assert_eq!(en::tasks(1), "1 task");
-        assert_eq!(en::tasks(2), "2 tasks");
-        assert_eq!(en::behind(2), "2 behind");
+        assert_eq!(pl::pct2(100.0), "100%");
+        assert_eq!(pl::pct2(99.999), "100%");
+        assert_eq!(pl::pct0(73.0), "73%");
+        assert_eq!(pl::aps(1), "1 AP");
+        assert_eq!(pl::aps(3), "3 AP");
+        assert_eq!(pl::switches(2), "2 przeł.");
+        assert_eq!(pl::clients(1), "klient");
+        assert_eq!(pl::clients(17), "klientów");
+        assert_eq!(pl::clients(22), "klientów");
+        assert_eq!(pl::clients(12), "klientów");
+        assert_eq!(pl::weak(2), "2 słabych");
+        assert_eq!(pl::fw_updates(1), "1 akt. FW");
+        assert_eq!(pl::fw_updates(2), "2 akt. FW");
+        assert_eq!(pl::devices(5, 5), "5/5 urządzeń");
+        assert_eq!(pl::alarms(1), "⚠ 1 alarm");
+        assert_eq!(pl::alarms(3), "⚠ 3 alarmy");
+        assert_eq!(pl::tasks(1), "1 zadanie");
+        assert_eq!(pl::tasks(2), "2 zadania");
+        assert_eq!(pl::tasks(5), "5 zadań");
+        assert_eq!(pl::alarms(14), "⚠ 14 alarmów");
+        assert_eq!(pl::behind(2), "2 do aktualizacji");
         let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
         let at = |d, h, m| Warsaw.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
-        assert_eq!(en::as_of(at(18, 14, 5), today), "as of 14:05");
-        assert_eq!(en::as_of(at(17, 23, 40), today), "as of 17.12");
-        assert_eq!(en::via("Internet 2"), "via Internet 2");
-        assert_eq!(en::outages(1), "1 outage");
-        assert_eq!(en::outages(2), "2 outages");
+        assert_eq!(pl::as_of(at(18, 14, 5), today), "stan na 14:05");
+        assert_eq!(pl::as_of(at(17, 23, 40), today), "stan na 17.12");
+        assert_eq!(pl::via("Internet 2"), "→ Internet 2");
+        assert_eq!(pl::outages(1), "1 przerwa");
+        assert_eq!(pl::outages(2), "2 przerwy");
         assert_eq!(
-            en::home_zone("nas.home.example"),
-            "home zone missing: nas.home.example"
+            pl::home_zone("nas.home.example"),
+            "brak strefy lokalnej: nas.home.example"
         );
         assert_eq!(
             [
-                en::NETWORK,
-                en::NAS,
-                en::TWYDO_SYNC,
-                en::OFFLINE,
-                en::NO_DATA
+                pl::NETWORK,
+                pl::NAS,
+                pl::TWYDO_SYNC,
+                pl::OFFLINE,
+                pl::NO_DATA
             ],
-            ["Network", "NAS", "Twydo sync", "offline", "no data"]
+            ["Sieć", "NAS", "Synchr. Twydo", "awaria", "brak danych"]
         );
         assert_eq!(
             [
-                en::SIGNAL_OK,
-                en::FIRMWARE_OK,
-                en::PROBLEM,
-                en::PIHOLE_DOWN,
-                en::BLOCKING_OFF
+                pl::SIGNAL_OK,
+                pl::FIRMWARE_OK,
+                pl::PROBLEM,
+                pl::PIHOLE_DOWN,
+                pl::BLOCKING_OFF
             ],
             [
-                "signal OK",
-                "firmware OK",
+                "sygnał OK",
+                "FW OK",
                 "problem",
-                "Pi-hole not answering",
-                "blocking off"
+                "Pi-hole nie odpowiada",
+                "blokowanie wyłączone"
             ]
         );
     }

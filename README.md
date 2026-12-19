@@ -127,7 +127,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task; on the right a status board in English: three network tiles for WAN latency and availability, Wi-Fi access points and clients, switches and wired clients, then NAS rows for storage with a bar, disks, containers, backups, updates and DNS">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task; on the right a status board in Polish: three network tiles for WAN latency and availability, Wi-Fi access points and clients, switches and wired clients, then NAS rows for storage with a bar, disks, containers, backups, updates and DNS">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
@@ -139,17 +139,17 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   repeating task shows a repeat icon. With nothing overdue and nothing due this week, a
   coffee mug.
 - **Weather:** current conditions in the header (Open-Meteo).
-- **Status board:** the right pane, in English. Network: one tile each for the WAN
+- **Status board:** the right pane, in Polish. Network: one tile each for the WAN
   (latency, availability, uptime), Wi-Fi (access points, clients) and the wired network
   (switches, clients, firmware), from UniFi. NAS: rows for storage, disks, containers,
   backups and updates from a Synology NAS, and a DNS row from Pi-hole. Everything comes
   from `unifictl status` and `synoctl status`, with no other request to either.
 - **One layout:** a problem changes its own tile or row; nothing moves elsewhere. A
-  source that cannot be reached keeps its layout in grey with "no data", and "as of …"
+  source that cannot be reached keeps its layout in grey with "brak danych", and "stan na …"
   when older data exists.
 
 <p align="center">
-  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black WAN tile reading offline, via Internet 2; a Wi-Fi tile with 2 weak clients; a dashed wired tile with a problem; the NAS temperature in a black tag; a containers row with the stopped ones named on a second line; and a black backups row reading failed: Cloud">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black WAN tile reading awaria, → Internet 2; a Wi-Fi tile with 2 weak clients; a dashed wired tile with a problem; the NAS temperature in a black tag; a containers row with the stopped ones named on a second line; and a black backups row reading nieudane: Cloud">
 </p>
 
 <p align="center"><em>The same dashboard with problems (sample data).</em></p>
@@ -160,7 +160,7 @@ What counts as a problem:
   own. A warning is a dashed tile or a `⚠` row; an error a black tile or row (`✗`). An
   area rated info (past outages, weak Wi-Fi clients, containers behind on releases) keeps
   its plain look with a note.
-- Names go on a row's second line (`stopped: …`, `failed: …`); offline, pending or
+- Names go on a row's second line (`zatrzymane: …`, `nieudane: …`); offline, pending or
   upgrading UniFi devices and a failing spare WAN go on a strip under the tiles. When
   everything does not fit, the strip goes first, then second lines from the bottom up;
   a dropped second line's text moves onto its row's first line, cut short with `…`.

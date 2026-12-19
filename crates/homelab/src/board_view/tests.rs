@@ -130,9 +130,9 @@ fn tile_of(
 
 fn nodata_tiles() -> Vec<Tile> {
     vec![
-        tile_of("wan", Look::Nodata, "WAN", "–", None, "no data"),
-        tile_of("wifi", Look::Nodata, "Wi-Fi", "–", None, "no data"),
-        tile_of("lan", Look::Nodata, "LAN", "–", None, "no data"),
+        tile_of("wan", Look::Nodata, "WAN", "–", None, "brak danych"),
+        tile_of("wifi", Look::Nodata, "Wi-Fi", "–", None, "brak danych"),
+        tile_of("lan", Look::Nodata, "LAN", "–", None, "brak danych"),
     ]
 }
 
@@ -154,35 +154,28 @@ fn nodata_row(label: &str) -> Row {
 fn calm_board() {
     let b = calm().board();
     let n = net(&b);
-    assert_eq!(n.note.as_deref(), Some("5/5 devices · ⚠ 3 alarms"));
+    assert_eq!(n.note.as_deref(), Some("5/5 urządzeń · ⚠ 3 alarmy"));
     assert_eq!(n.strip, None);
     assert_eq!(
         n.tiles,
         vec![
-            tile_of("wan", Look::Ok, "13 ms", "99.98%", None, "up 12 days"),
+            tile_of("wan", Look::Ok, "13 ms", "99,98%", None, "od 12 dni"),
             tile_of(
                 "wifi",
                 Look::Ok,
-                "3 APs",
+                "3 AP",
                 "17",
-                Some("clients"),
-                "signal OK"
+                Some("klientów"),
+                "sygnał OK"
             ),
-            tile_of(
-                "lan",
-                Look::Ok,
-                "2 sw.",
-                "9",
-                Some("clients"),
-                "firmware OK"
-            ),
+            tile_of("lan", Look::Ok, "2 przeł.", "9", Some("klientów"), "FW OK"),
         ]
     );
     let sec = section(&b);
     assert_eq!(sec.label, "NAS");
     assert_eq!(
         (sec.note.as_deref(), sec.temp.as_deref(), sec.hot),
-        (Some("up 34 days"), Some("41°C"), false)
+        (Some("od 34 dni"), Some("41°C"), false)
     );
     let summary: Vec<_> = sec
         .rows
@@ -192,15 +185,15 @@ fn calm_board() {
     assert_eq!(
         summary,
         vec![
-            (Look::Ok, "✓", "Storage", "73%"),
-            (Look::Ok, "✓", "Disks", "4 · 38°C"),
-            (Look::Ok, "✓", "Containers", "21/21"),
-            (Look::Ok, "✓", "Backups", "2 tasks"),
-            (Look::Info, "⚠", "Updates", "2 behind"),
+            (Look::Ok, "✓", "Miejsce", "73%"),
+            (Look::Ok, "✓", "Dyski", "4 · 38°C"),
+            (Look::Ok, "✓", "Kontenery", "21/21"),
+            (Look::Ok, "✓", "Kopie zapasowe", "2 zadania"),
+            (Look::Info, "⚠", "Aktualizacje", "2 do aktualizacji"),
             (Look::Ok, "✓", "DNS", ""),
         ]
     );
-    assert_eq!(row(&b, "Storage").bar_pct, Some(73));
+    assert_eq!(row(&b, "Miejsce").bar_pct, Some(73));
     assert!(
         sec.rows
             .iter()
@@ -239,7 +232,7 @@ fn wan_down_reads_down_for() {
     w.down_since = Some((now() - TimeDelta::minutes(14)).with_timezone(&Utc));
     assert_eq!(
         tile(&fx.board(), "wan"),
-        &tile_of("wan", Look::Error, "offline", "99.02%", None, "down 14 min")
+        &tile_of("wan", Look::Error, "awaria", "99,02%", None, "od 14 min")
     );
 }
 
@@ -256,8 +249,8 @@ fn wan_down_with_spare_reads_via() {
     spare.connected = true;
     let b = fx.board();
     let t = tile(&b, "wan");
-    assert_eq!((t.look, t.top.as_str()), (Look::Error, "offline"));
-    assert_eq!(t.foot, "via Internet 2");
+    assert_eq!((t.look, t.top.as_str()), (Look::Error, "awaria"));
+    assert_eq!(t.foot, "→ Internet 2");
     assert_eq!(net(&b).strip, None);
 }
 
@@ -270,7 +263,7 @@ fn all_wans_idle_is_ok() {
     let b = fx.board();
     assert_eq!(
         tile(&b, "wan"),
-        &tile_of("wan", Look::Ok, "13 ms", "99.98%", None, "up 12 days")
+        &tile_of("wan", Look::Ok, "13 ms", "99,98%", None, "od 12 dni")
     );
     assert_eq!(net(&b).strip, None);
 }
@@ -291,7 +284,7 @@ fn weak_wan_shows_outages() {
     let t = tile(&b, "wan");
     assert_eq!(
         (t.look, t.top.as_str(), t.foot.as_str()),
-        (Look::Warn, "13 ms", "2 outages")
+        (Look::Warn, "13 ms", "2 przerwy")
     );
 }
 
@@ -311,7 +304,7 @@ fn info_wan_shows_outages() {
     fx.u.data.wans[0].outages_24h = 1;
     let b = fx.board();
     let t = tile(&b, "wan");
-    assert_eq!((t.look, t.foot.as_str()), (Look::Info, "1 outage"));
+    assert_eq!((t.look, t.foot.as_str()), (Look::Info, "1 przerwa"));
 }
 
 // ---- strip --------------------------------------------------------------
@@ -329,7 +322,7 @@ fn failing_secondary_wan_goes_to_strip() {
         net(&b).strip,
         Some(Strip {
             look: Look::Error,
-            text: "Internet 2 offline".into()
+            text: "Internet 2: awaria".into()
         })
     );
 }
@@ -351,13 +344,13 @@ fn strip_orders_wan_before_devices() {
     }];
     d.online = Some(2);
     let b = fx.board();
-    assert_eq!(net(&b).note.as_deref(), Some("2/5 devices · ⚠ 3 alarms"));
+    assert_eq!(net(&b).note.as_deref(), Some("2/5 urządzeń · ⚠ 3 alarmy"));
     assert_eq!(
         net(&b).strip,
         Some(Strip {
             look: Look::Error,
-            text: "Internet 2 offline · offline: Garage AP, Attic SW · pending: New AP · \
-                   upgrading: Office AP"
+            text: "Internet 2: awaria · brak łączności: Garage AP, Attic SW · oczekują na adopcję: New AP · \
+                   aktualizacja: Office AP"
                 .into()
         })
     );
@@ -370,7 +363,7 @@ fn strip_orders_wan_before_devices() {
     fx.u.data.devices.pending.clear();
     assert_eq!(
         net(&fx.board()).strip.as_ref().unwrap().text,
-        "offline: Garage AP, Attic SW · Internet 2: 2 outages · upgrading: Office AP"
+        "brak łączności: Garage AP, Attic SW · Internet 2: 2 przerwy · aktualizacja: Office AP"
     );
 }
 
@@ -386,7 +379,7 @@ fn upgrading_alone_is_an_info_strip() {
         net(&fx.board()).strip,
         Some(Strip {
             look: Look::Info,
-            text: "upgrading: Office AP".into()
+            text: "aktualizacja: Office AP".into()
         })
     );
 }
@@ -400,7 +393,14 @@ fn poor_wifi_is_info_with_weak_count() {
     fx.u.data.wifi.poor_clients = vec!["Kindle".into(), "Phone".into()];
     assert_eq!(
         tile(&fx.board(), "wifi"),
-        &tile_of("wifi", Look::Info, "3 APs", "17", Some("clients"), "2 weak")
+        &tile_of(
+            "wifi",
+            Look::Info,
+            "3 AP",
+            "17",
+            Some("klientów"),
+            "2 słabych"
+        )
     );
 }
 
@@ -431,7 +431,7 @@ fn wired_error_without_fw_updates_reads_problem() {
     fx.u.data.wired.level = Level::Info;
     let b = fx.board();
     let t = tile(&b, "lan");
-    assert_eq!((t.look, t.foot.as_str()), (Look::Info, "1 FW update"));
+    assert_eq!((t.look, t.foot.as_str()), (Look::Info, "1 akt. FW"));
 }
 
 #[test]
@@ -450,7 +450,7 @@ fn one_client_is_singular() {
     fx.u.data.wired.clients = Some(1);
     fx.u.data.wifi.access_points = 1;
     let b = fx.board();
-    assert_eq!(tile(&b, "lan").unit.as_deref(), Some("client"));
+    assert_eq!(tile(&b, "lan").unit.as_deref(), Some("klient"));
     assert_eq!(tile(&b, "wifi").top, "1 AP");
 }
 
@@ -463,15 +463,15 @@ fn stopped_containers_warn_keeps_count_and_line2() {
     fx.s.data.containers_running = Some((19, 21));
     let b = fx.board();
     assert_eq!(
-        row(&b, "Containers"),
+        row(&b, "Kontenery"),
         &Row {
             look: Look::Warn,
             mark: "⚠",
-            label: "Containers".into(),
+            label: "Kontenery".into(),
             value: "19/21".into(),
             note: None,
             bar_pct: None,
-            line2: Some("stopped: immich, paperless".into()),
+            line2: Some("zatrzymane: immich, paperless".into()),
         }
     );
 }
@@ -482,12 +482,15 @@ fn dead_container_is_error_row() {
     fx.s.data.containers = area(Level::Error, &["dead: immich", "stopped: paperless"]);
     fx.s.data.containers_running = Some((19, 21));
     let b = fx.board();
-    let r = row(&b, "Containers");
+    let r = row(&b, "Kontenery");
     assert_eq!(
         (r.look, r.mark, r.value.as_str()),
         (Look::Error, "✗", "19/21")
     );
-    assert_eq!(r.line2.as_deref(), Some("dead: immich; stopped: paperless"));
+    assert_eq!(
+        r.line2.as_deref(),
+        Some("awaria: immich; zatrzymane: paperless")
+    );
 }
 
 #[test]
@@ -495,12 +498,12 @@ fn failed_backup_line2() {
     let mut fx = calm();
     fx.s.data.backups = area(Level::Error, &["failed: Cloud"]);
     let b = fx.board();
-    let r = row(&b, "Backups");
+    let r = row(&b, "Kopie zapasowe");
     assert_eq!(
         (r.look, r.mark, r.value.as_str()),
-        (Look::Error, "✗", "2 tasks")
+        (Look::Error, "✗", "2 zadania")
     );
-    assert_eq!(r.line2.as_deref(), Some("failed: Cloud"));
+    assert_eq!(r.line2.as_deref(), Some("nieudane: Cloud"));
 }
 
 #[test]
@@ -508,7 +511,7 @@ fn backup_checking_has_no_line2() {
     let fx = calm();
     assert!(fx.s.data.backups.as_ref().unwrap().problems[0].starts_with("checking"));
     let b = fx.board();
-    let r = row(&b, "Backups");
+    let r = row(&b, "Kopie zapasowe");
     assert_eq!((r.look, r.mark), (Look::Ok, "✓"));
     assert_eq!((r.line2.as_deref(), r.note.as_deref()), (None, None));
 }
@@ -518,9 +521,9 @@ fn info_area_uses_note() {
     let mut fx = calm();
     fx.s.data.volumes = area(Level::Info, &["volume_1 repairing"]);
     let b = fx.board();
-    let r = row(&b, "Storage");
+    let r = row(&b, "Miejsce");
     assert_eq!((r.look, r.mark, r.value.as_str()), (Look::Info, "⚠", "73%"));
-    assert_eq!(r.note.as_deref(), Some("volume_1 repairing"));
+    assert_eq!(r.note.as_deref(), Some("volume_1: naprawa"));
     assert_eq!(r.line2, None);
 }
 
@@ -530,7 +533,7 @@ fn updates_unknown_row() {
     fx.s.data.updates = area(Level::Unknown, &[]);
     fx.s.data.update_counts = None;
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!((r.look, r.mark, r.value.as_str()), (Look::Nodata, "?", "?"));
 }
 
@@ -544,7 +547,7 @@ fn updates_look_is_synoctls_level() {
     });
     fx.s.data.updates = area(Level::Info, &[]);
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!((r.look, r.value.as_str()), (Look::Info, "5/5"));
 
     fx.s.data.update_counts = Some(UpdatesCount {
@@ -554,8 +557,8 @@ fn updates_look_is_synoctls_level() {
     });
     fx.s.data.updates = area(Level::Ok, &[]);
     let b = fx.board();
-    let r = row(&b, "Updates");
-    assert_eq!((r.look, r.value.as_str()), (Look::Ok, "2 behind"));
+    let r = row(&b, "Aktualizacje");
+    assert_eq!((r.look, r.value.as_str()), (Look::Ok, "2 do aktualizacji"));
 }
 
 #[test]
@@ -569,13 +572,13 @@ fn updates_follow_the_area_level() {
     fx.s.data.update_counts = all_current;
     fx.s.data.updates = area(Level::Warn, &["cannot read releases: app3"]);
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!((r.look, r.mark, r.value.as_str()), (Look::Warn, "⚠", "5/5"));
-    assert_eq!(r.line2.as_deref(), Some("cannot read releases: app3"));
+    assert_eq!(r.line2.as_deref(), Some("nie można odczytać wydań: app3"));
 
     fx.s.data.updates = area(Level::Error, &["broken"]);
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!(
         (r.look, r.mark, r.line2.as_deref()),
         (Look::Error, "✗", Some("broken"))
@@ -583,7 +586,10 @@ fn updates_follow_the_area_level() {
 
     fx.s.data.updates = area(Level::Unknown, &[]);
     let b = fx.board();
-    assert_eq!(row(&b, "Updates"), &Row::new(Look::Nodata, "Updates", "?"));
+    assert_eq!(
+        row(&b, "Aktualizacje"),
+        &Row::new(Look::Nodata, "Aktualizacje", "?")
+    );
 
     fx.s.data.update_counts = Some(UpdatesCount {
         behind: 2,
@@ -591,12 +597,18 @@ fn updates_follow_the_area_level() {
         total: 5,
     });
     let b = fx.board();
-    assert_eq!(row(&b, "Updates"), &Row::new(Look::Nodata, "Updates", "?"));
+    assert_eq!(
+        row(&b, "Aktualizacje"),
+        &Row::new(Look::Nodata, "Aktualizacje", "?")
+    );
 
     fx.s.data.updates = area(Level::Warn, &["app1 v1 → v2"]);
     let b = fx.board();
-    let r = row(&b, "Updates");
-    assert_eq!((r.look, r.value.as_str()), (Look::Warn, "2 behind"));
+    let r = row(&b, "Aktualizacje");
+    assert_eq!(
+        (r.look, r.value.as_str()),
+        (Look::Warn, "2 do aktualizacji")
+    );
     assert_eq!(r.line2.as_deref(), Some("app1 v1 → v2"));
 }
 
@@ -605,7 +617,7 @@ fn unknown_storage_has_no_bar() {
     let mut fx = calm();
     fx.s.data.volumes = area(Level::Unknown, &[]);
     let b = fx.board();
-    let r = row(&b, "Storage");
+    let r = row(&b, "Miejsce");
     assert_eq!((r.look, r.bar_pct), (Look::Nodata, None));
 }
 
@@ -620,7 +632,7 @@ fn updates_zero_total_omitted() {
     });
     assert_eq!(
         labels(&fx.board()),
-        ["Storage", "Disks", "Containers", "Backups", "DNS"]
+        ["Miejsce", "Dyski", "Kontenery", "Kopie zapasowe", "DNS"]
     );
 }
 
@@ -634,7 +646,7 @@ fn updates_all_current() {
         total: 5,
     });
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!((r.look, r.mark, r.value.as_str()), (Look::Ok, "✓", "5/5"));
     assert_eq!(r.note, None);
 }
@@ -649,9 +661,9 @@ fn updates_partly_unchecked() {
         total: 5,
     });
     let b = fx.board();
-    let r = row(&b, "Updates");
+    let r = row(&b, "Aktualizacje");
     assert_eq!((r.look, r.mark, r.value.as_str()), (Look::Ok, "✓", "3/5"));
-    assert_eq!(r.note.as_deref(), Some("2 unchecked"));
+    assert_eq!(r.note.as_deref(), Some("2 niesprawdz."));
 }
 
 #[test]
@@ -663,7 +675,7 @@ fn hot_nas_sets_hot() {
     // Only the temperature is the tag.
     assert_eq!(
         (sec.note.as_deref(), sec.temp.as_deref(), sec.hot),
-        (Some("up 34 days"), Some("41°C"), true)
+        (Some("od 34 dni"), Some("41°C"), true)
     );
 }
 
@@ -674,7 +686,7 @@ fn missing_area_is_omitted() {
     fx.s.data.backup_tasks = None;
     assert_eq!(
         labels(&fx.board()),
-        ["Storage", "Disks", "Containers", "Updates", "DNS"]
+        ["Miejsce", "Dyski", "Kontenery", "Aktualizacje", "DNS"]
     );
 }
 
@@ -686,11 +698,18 @@ fn nas_cold_start_rows_are_nodata() {
     let b = build_board(&inputs(ok(&fx.u), cold(), ok(&fx.p)));
     let sec = section(&b);
     assert_eq!(sec.label, "NAS");
-    assert_eq!(sec.note.as_deref(), Some("no data"));
+    assert_eq!(sec.note.as_deref(), Some("brak danych"));
     assert_eq!((sec.temp.as_deref(), sec.hot), (None, false));
     assert_eq!(
         sec.rows[..5],
-        ["Storage", "Disks", "Containers", "Backups", "Updates"].map(nodata_row)
+        [
+            "Miejsce",
+            "Dyski",
+            "Kontenery",
+            "Kopie zapasowe",
+            "Aktualizacje"
+        ]
+        .map(nodata_row)
     );
     assert_eq!(sec.rows[5].label, "DNS");
     assert_eq!(sec.rows[5].look, Look::Ok);
@@ -702,7 +721,7 @@ fn nas_system_unknown_says_no_data() {
     fx.s.data.system = area(Level::Unknown, &["cannot read system"]);
     let b = fx.board();
     let sec = section(&b);
-    assert_eq!(sec.note.as_deref(), Some("no data"));
+    assert_eq!(sec.note.as_deref(), Some("brak danych"));
 }
 
 #[test]
@@ -713,11 +732,11 @@ fn nas_failing_uses_cached_rows_with_as_of() {
     fx.s.data.system = area(Level::Warn, &[]);
     let b = build_board(&inputs(ok(&fx.u), failing(Some(&fx.s)), ok(&fx.p)));
     let sec = section(&b);
-    assert_eq!(sec.note.as_deref(), Some("as of 13:45"));
+    assert_eq!(sec.note.as_deref(), Some("stan na 13:45"));
     assert_eq!((sec.temp.as_deref(), sec.hot), (None, false));
     assert_eq!(
         sec.rows[..4],
-        ["Storage", "Disks", "Containers", "Updates"].map(nodata_row)
+        ["Miejsce", "Dyski", "Kontenery", "Aktualizacje"].map(nodata_row)
     );
     assert_eq!(sec.rows.len(), 5);
 }
@@ -746,7 +765,7 @@ fn nas_and_dns_failing() {
     assert!(section(&b).rows[..5].iter().all(|r| r.look == Look::Nodata));
     let dns = row(&b, "DNS");
     assert_eq!((dns.look, dns.mark), (Look::Error, "✗"));
-    assert_eq!(dns.line2.as_deref(), Some("Pi-hole not answering"));
+    assert_eq!(dns.line2.as_deref(), Some("Pi-hole nie odpowiada"));
 }
 
 #[test]
@@ -758,14 +777,14 @@ fn unifi_failing_is_nodata_tiles() {
     assert_eq!(
         net(&b),
         &Network {
-            label: "Network",
-            note: Some("as of 14:28".into()),
+            label: "Sieć",
+            note: Some("stan na 14:28".into()),
             tiles: nodata_tiles(),
             strip: None,
         }
     );
     let b = build_board(&inputs(cold(), ok(&fx.s), ok(&fx.p)));
-    assert_eq!(net(&b).note.as_deref(), Some("no data"));
+    assert_eq!(net(&b).note.as_deref(), Some("brak danych"));
     assert_eq!(net(&b).tiles, nodata_tiles());
 }
 
@@ -785,7 +804,7 @@ fn pihole_failing_is_dns_error() {
     let b = build_board(&inputs(ok(&fx.u), ok(&fx.s), failing(Some(&fx.p))));
     let dns = row(&b, "DNS");
     assert_eq!((dns.look, dns.mark), (Look::Error, "✗"));
-    assert_eq!(dns.line2.as_deref(), Some("Pi-hole not answering"));
+    assert_eq!(dns.line2.as_deref(), Some("Pi-hole nie odpowiada"));
 
     let b = build_board(&inputs(ok(&fx.u), ok(&fx.s), cold()));
     assert_eq!(row(&b, "DNS"), &nodata_row("DNS"));
@@ -798,7 +817,7 @@ fn pihole_blocking_off_warn() {
     let b = fx.board();
     let dns = row(&b, "DNS");
     assert_eq!((dns.look, dns.mark), (Look::Warn, "⚠"));
-    assert_eq!(dns.line2.as_deref(), Some("blocking off"));
+    assert_eq!(dns.line2.as_deref(), Some("blokowanie wyłączone"));
 
     fx.p.data.blocking = true;
     fx.p.data.home_zone = Some(false);
@@ -807,7 +826,7 @@ fn pihole_blocking_off_warn() {
     assert_eq!(dns.look, Look::Warn);
     assert_eq!(
         dns.line2.as_deref(),
-        Some("home zone missing: nas.home.example")
+        Some("brak strefy lokalnej: nas.home.example")
     );
 }
 
@@ -830,9 +849,9 @@ fn healthy_nas_with_failing_dns() {
     let sec = section(&b);
     assert_eq!(
         (sec.note.as_deref(), sec.temp.as_deref()),
-        (Some("up 34 days"), Some("41°C"))
+        (Some("od 34 dni"), Some("41°C"))
     );
-    assert_eq!(row(&b, "Containers").look, Look::Ok);
+    assert_eq!(row(&b, "Kontenery").look, Look::Ok);
     assert_eq!(row(&b, "DNS").look, Look::Error);
 }
 
@@ -856,9 +875,9 @@ fn twydo_sync_row() {
         Some(Row {
             look: Look::Warn,
             mark: "⚠",
-            label: "Twydo sync".into(),
+            label: "Synchr. Twydo".into(),
             value: String::new(),
-            note: Some("Sync stalled".into()),
+            note: Some("Synchronizacja wstrzymana".into()),
             bar_pct: None,
             line2: None,
         })
@@ -958,16 +977,16 @@ fn real_reports_flow_to_board() {
         fetched_at: at,
     };
     let b = build_board(&inputs(ok(&u), ok(&s), None));
-    let c = row(&b, "Containers");
+    let c = row(&b, "Kontenery");
     assert_eq!(
         (c.look, c.mark, c.value.as_str()),
         (Look::Warn, "⚠", "19/21")
     );
-    assert_eq!(c.line2.as_deref(), Some("stopped: app1, app2"));
+    assert_eq!(c.line2.as_deref(), Some("zatrzymane: app1, app2"));
     let w = tile(&b, "wifi");
     assert_eq!(
         (w.look, w.top.as_str(), w.foot.as_str()),
-        (Look::Info, "2 APs", "2 weak")
+        (Look::Info, "2 AP", "2 słabych")
     );
     assert_eq!(tile(&b, "wan").top, "9 ms");
 }
@@ -998,7 +1017,7 @@ fn drop_order_stages() {
     assert_eq!(extras(&b), (false, false, vec![]));
     assert_eq!(
         b.twydo.as_ref().unwrap().note.as_deref(),
-        Some("Sync stalled")
+        Some("Synchronizacja wstrzymana")
     );
     assert_eq!(height(&b), 374);
 
@@ -1027,10 +1046,13 @@ fn drop_order_stages() {
     let mut i = fx.all();
     i.twydo_sync = Some("Sync stalled");
     let b = build_board(&i);
-    assert_eq!(extras(&b), (false, false, vec!["Containers", "Backups"]));
+    assert_eq!(
+        extras(&b),
+        (false, false, vec!["Kontenery", "Kopie zapasowe"])
+    );
     assert_eq!(
         labels(&b),
-        ["Storage", "Disks", "Containers", "Backups", "DNS"]
+        ["Miejsce", "Dyski", "Kontenery", "Kopie zapasowe", "DNS"]
     );
     assert!(b.twydo.is_some());
     assert_eq!(height(&b), 381);
@@ -1039,18 +1061,18 @@ fn drop_order_stages() {
 
 #[test]
 fn dropped_second_line_moves_to_the_note() {
-    let mut r = Row::new(Look::Warn, "Containers", "2/3");
+    let mut r = Row::new(Look::Warn, "Kontenery", "2/3");
     r.line2 = Some("stopped: immich".into());
     drop_line2(&mut r);
     assert_eq!(
         (r.line2, r.note.as_deref()),
         (None, Some("stopped: immich"))
     );
-    let mut r = Row::new(Look::Warn, "Updates", "3/5");
-    r.note = Some("2 unchecked".into());
+    let mut r = Row::new(Look::Warn, "Aktualizacje", "3/5");
+    r.note = Some("2 niesprawdz.".into());
     r.line2 = Some("why".into());
     drop_line2(&mut r);
-    assert_eq!(r.note.as_deref(), Some("2 unchecked · why"));
+    assert_eq!(r.note.as_deref(), Some("2 niesprawdz. · why"));
 }
 
 #[test]
@@ -1075,7 +1097,7 @@ fn strip_fits_beside_six_rows_and_one_second_line() {
     fx.s.data.containers = area(Level::Warn, &["stopped: immich"]);
     let b = fx.board();
     assert_eq!(labels(&b).len(), 6);
-    assert_eq!(extras(&b), (true, false, vec!["Containers"]));
+    assert_eq!(extras(&b), (true, false, vec!["Kontenery"]));
     assert_eq!(height(&b), 20 + 92 + 26 + 12 + 20 + 6 * 33 + 20 - 1);
     assert_eq!(height(&b), COLUMN_PX);
 }
