@@ -391,10 +391,10 @@ pub(crate) mod pl {
                 return named(label, names);
             }
         } else if area == STORAGE || area == DISKS {
-            if let Some((id, usage)) = problem.split_once("% used (") {
-                if let Some((used, total)) = usage.split_once(" of ") {
-                    return format!("{id}% zajęte ({used} z {total}");
-                }
+            if let Some((id, usage)) = problem.split_once("% used (")
+                && let Some((used, total)) = usage.split_once(" of ")
+            {
+                return format!("{id}% zajęte ({used} z {total}");
             }
             let (status_line, suffix) = problem
                 .split_once(" (")
