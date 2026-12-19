@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/bwilczynski/tablica/compare/v0.2.0...v0.3.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **homelab:** the weather forecast and the problem-card screen are gone.
+* **homelab:** a GitHub token for release lookups is set with github_token_secret or github_token_env; a literal github_token is refused.
+* **homelab:** tablica now needs a Twydo newer than 0.8.0 (the next_days view, still protocol 6) in both the daemon and the gateway. An older Twydo refuses the view and is reported as "twydo too old".
+
+### Added
+
+* **homelab:** map AP, switch, device counts and WAN uptime ([1acb918](https://github.com/bwilczynski/tablica/commit/1acb91899232cc8b57fd1837540c713057819f57))
+* **homelab:** read the NAS from synoctl status alone ([538f840](https://github.com/bwilczynski/tablica/commit/538f840d4bac6963115d724cb17e9a9641317258))
+* **homelab:** status board replaces the forecast and cards ([661a5f0](https://github.com/bwilczynski/tablica/commit/661a5f0ac977d0a8ea35e13de95be40efb925861))
+* **homelab:** task column from Twydo's Next 7 Days view ([4f258c5](https://github.com/bwilczynski/tablica/commit/4f258c564be0fe48d2365bf57d9e981ad6ce4b25))
+
 ## [0.2.0](https://github.com/bwilczynski/tablica/compare/v0.1.17...v0.2.0) (2026-12-18)
 
 
