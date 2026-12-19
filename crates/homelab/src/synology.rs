@@ -1,18 +1,24 @@
-//! Synology health snapshot, read through the `synoctl` library.
+//! Synology health snapshot, read through the `synoctl` library: one
+//! `status` call carries the verdicts and the numbers behind them.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use synoctl::config::Password;
+use synoctl::dsm::DsmApi;
 use synoctl::dsm::client::DsmClient;
-use synoctl::model::docker::{ContainerList, ContainerStatus};
-use synoctl::model::{NasStatus, StatusArea, StatusRow, Verdict, VolumeList};
-use synoctl::service::{ContainerFilter, Service, VolumeFilter};
+use synoctl::model::{AreaData, NasStatus, StatusArea, StatusRow, Verdict};
+use synoctl::releases::{HttpReleases, Releases};
+use synoctl::service::Service;
 
 use crate::config::SynologyConfig;
 use crate::unifi::Level;
+
+/// How long a release lookup is reused.
+const RELEASES_TTL: Duration = Duration::from_secs(6 * 3600);
 
 impl From<Verdict> for Level {
     fn from(v: Verdict) -> Self {
@@ -33,6 +39,14 @@ pub struct AreaState {
     pub problems: Vec<String>,
 }
 
+/// Containers by release state, from the `Updates` row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatesCount {
+    pub behind: usize,
+    pub up_to_date: usize,
+    pub total: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SynologySnapshot {
     pub system: Option<AreaState>,
@@ -41,17 +55,29 @@ pub struct SynologySnapshot {
     pub containers: Option<AreaState>,
     /// `None` for an area: its package is not installed, so it has no row.
     pub backups: Option<AreaState>,
-    /// (running, total); `None` when the list could not be read.
-    pub containers_running: Option<(usize, usize)>,
-    pub stopped_containers: Vec<String>,
+    /// Keeps the area's level; the numbers are in `update_counts`.
+    pub updates: Option<AreaState>,
+    pub uptime_s: Option<i64>,
+    pub temperature_c: Option<i64>,
     /// The fullest volume; `None` when unreadable or without sizes.
     pub volume_used_pct: Option<f64>,
+    pub disk_count: Option<usize>,
+    pub hottest_disk_c: Option<i64>,
+    /// (running, total); `None` when the list could not be read.
+    pub containers_running: Option<(usize, usize)>,
+    pub backup_tasks: Option<usize>,
+    /// `None` when the area is absent or unknown.
+    pub update_counts: Option<UpdatesCount>,
     /// Taken right after `status()` returned; the cache's `fetched_at`.
     pub status_at: DateTime<Utc>,
 }
 
-fn area_state(rows: &[StatusRow], area: StatusArea) -> Option<AreaState> {
-    rows.iter().find(|r| r.area == area).map(|r| AreaState {
+fn area_row(rows: &[StatusRow], area: StatusArea) -> Option<&StatusRow> {
+    rows.iter().find(|r| r.area == area)
+}
+
+fn area_state(row: Option<&StatusRow>) -> Option<AreaState> {
+    row.map(|r| AreaState {
         level: r.verdict.into(),
         problems: r.problems.clone(),
     })
@@ -65,21 +91,19 @@ fn quiet_info(mut area: Option<AreaState>) -> Option<AreaState> {
     area
 }
 
-/// Maps the NAS status report (the `Updates` row is ignored) and the two
-/// list reads. Fails when no area could be read at all.
-pub fn map_status(
-    status: &NasStatus,
-    containers: Option<&ContainerList>,
-    volumes: Option<&VolumeList>,
-) -> Result<SynologySnapshot, String> {
+/// Maps the NAS status report. Fails when no area but `Updates` could be
+/// read at all.
+pub fn map_status(status: &NasStatus) -> Result<SynologySnapshot, String> {
     let rows = &status.rows;
-    let system = area_state(rows, StatusArea::System);
-    let volumes_state = area_state(rows, StatusArea::Volumes);
-    let disks = area_state(rows, StatusArea::Disks);
-    let containers_state = area_state(rows, StatusArea::Containers);
-    let backups = quiet_info(area_state(rows, StatusArea::Backups));
+    let row = |a| area_row(rows, a);
+    let system = area_state(row(StatusArea::System));
+    let volumes = area_state(row(StatusArea::Volumes));
+    let disks = area_state(row(StatusArea::Disks));
+    let containers = area_state(row(StatusArea::Containers));
+    let backups = quiet_info(area_state(row(StatusArea::Backups)));
+    let updates = area_state(row(StatusArea::Updates));
 
-    let all_unknown = [&system, &volumes_state, &disks, &containers_state, &backups]
+    let all_unknown = [&system, &volumes, &disks, &containers, &backups]
         .into_iter()
         .flatten()
         .all(|s| s.level == Level::Unknown);
@@ -87,46 +111,105 @@ pub fn map_status(
         return Err("no data from the NAS".into());
     }
 
-    let stopped_containers = containers
-        .map(|l| {
-            l.items
-                .iter()
-                .filter(|c| c.status != ContainerStatus::Running)
-                .map(|c| c.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    let containers_running = containers.map(|l| {
-        let running = l
-            .items
-            .iter()
-            .filter(|c| c.status == ContainerStatus::Running)
-            .count();
-        (running, l.items.len())
-    });
-    let volume_used_pct = volumes.and_then(|l| {
-        l.items
+    let data = |a| row(a).and_then(|r| r.data.as_ref());
+    let (uptime_s, temperature_c) = match data(StatusArea::System) {
+        Some(AreaData::System {
+            uptime_seconds,
+            temperature_c,
+            ..
+        }) => (Some(*uptime_seconds), Some(*temperature_c)),
+        _ => (None, None),
+    };
+    let volume_used_pct = match data(StatusArea::Volumes) {
+        Some(AreaData::Volumes { items, .. }) => items
             .iter()
             .filter_map(|v| v.used_percent())
-            .max_by(f64::total_cmp)
-    });
+            .max_by(f64::total_cmp),
+        _ => None,
+    };
+    let (disk_count, hottest_disk_c) = match data(StatusArea::Disks) {
+        Some(AreaData::Disks {
+            count, hottest_c, ..
+        }) => (Some(*count), *hottest_c),
+        _ => (None, None),
+    };
+    let containers_running = match data(StatusArea::Containers) {
+        Some(AreaData::Containers { running, total, .. }) => Some((*running, *total)),
+        _ => None,
+    };
+    let backup_tasks = match data(StatusArea::Backups) {
+        Some(AreaData::Backups { tasks, .. }) => Some(*tasks),
+        _ => None,
+    };
+    let update_counts = match data(StatusArea::Updates) {
+        Some(AreaData::Updates {
+            behind,
+            up_to_date,
+            total,
+            ..
+        }) => Some(UpdatesCount {
+            behind: *behind,
+            up_to_date: *up_to_date,
+            total: *total,
+        }),
+        _ => None,
+    };
 
     Ok(SynologySnapshot {
         system,
-        volumes: volumes_state,
+        volumes,
         disks,
-        containers: containers_state,
+        containers,
         backups,
-        containers_running,
-        stopped_containers,
+        updates,
+        uptime_s,
+        temperature_c,
         volume_used_pct,
+        disk_count,
+        hottest_disk_c,
+        containers_running,
+        backup_tasks,
+        update_counts,
         status_at: Utc::now(),
     })
 }
 
-pub async fn fetch(cfg: &SynologyConfig, timeout: Duration) -> Result<SynologySnapshot, String> {
+/// A service whose release sources come from image labels, kept in `dir`
+/// when there is one.
+pub(crate) fn service(
+    api: Box<dyn DsmApi>,
+    releases: Box<dyn Releases>,
+    dir: Option<PathBuf>,
+) -> Service {
+    let s = Service::new(api, jiff::tz::TimeZone::system()).with_updates(
+        releases,
+        Vec::new(),
+        "tablica config".to_string(),
+    );
+    match dir {
+        Some(dir) => s.with_cache_dir(dir),
+        None => s,
+    }
+}
+
+/// One `status` call; `cache_dir` keeps the label sources and the release
+/// lookups between polls.
+pub async fn fetch(
+    cfg: &SynologyConfig,
+    cache_dir: &Path,
+    timeout: Duration,
+) -> Result<SynologySnapshot, String> {
     let cfg = cfg.clone();
+    let dir = cache_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        // Without a cache the NAS is still read; only lookups repeat.
+        let dir = match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                tracing::warn!("synology cache dir {}: {e}; not caching", dir.display());
+                None
+            }
+        };
         let client = DsmClient::with_base_url(
             format!("https://{}", cfg.host),
             cfg.host,
@@ -137,12 +220,12 @@ pub async fn fetch(cfg: &SynologyConfig, timeout: Duration) -> Result<SynologySn
         )
         .map_err(|e| e.to_string())?
         .with_timeout(timeout);
-        let service = Service::new(Box::new(client), jiff::tz::TimeZone::system());
+        let releases = HttpReleases::new(dir.as_deref(), RELEASES_TTL, cfg.github_token.clone())
+            .map_err(|e| e.to_string())?;
+        let service = service(Box::new(client), Box::new(releases), dir);
         let status = service.status(Timestamp::now());
         let status_at = Utc::now();
-        let containers = service.list_containers(&ContainerFilter::default()).ok();
-        let volumes = service.list_volumes(&VolumeFilter::default()).ok();
-        let mut snap = map_status(&status, containers.as_ref(), volumes.as_ref())?;
+        let mut snap = map_status(&status)?;
         snap.status_at = status_at;
         Ok(snap)
     })
@@ -154,8 +237,7 @@ pub async fn fetch(cfg: &SynologyConfig, timeout: Duration) -> Result<SynologySn
 mod tests {
     use super::*;
     use synoctl::dsm::fixtures::FixtureApi;
-    use synoctl::model::docker::{Container, ContainerResources};
-    use synoctl::model::{Volume, VolumeStatus};
+    use synoctl::releases::FixtureReleases;
 
     fn row(area: StatusArea, verdict: Verdict, problems: &[&str]) -> StatusRow {
         StatusRow {
@@ -163,6 +245,7 @@ mod tests {
             verdict,
             summary: String::new(),
             problems: problems.iter().map(|s| s.to_string()).collect(),
+            data: None,
         }
     }
 
@@ -176,50 +259,67 @@ mod tests {
                 row(
                     StatusArea::Backups,
                     Verdict::Info,
-                    &["checking: Backup to SNAIL"],
+                    &["checking: Backup to offsite"],
                 ),
-                row(StatusArea::Updates, Verdict::Warn, &["2 updates"]),
+                row(StatusArea::Updates, Verdict::Info, &["2 updates"]),
             ],
         }
     }
 
-    fn container(name: &str, status: ContainerStatus) -> Container {
-        Container {
-            id: name.into(),
-            name: name.into(),
-            status,
-            image: "img".into(),
-            resources: ContainerResources {
-                cpu_percent: 0.0,
-                memory_bytes: 0,
-                memory_percent: 0.0,
-            },
-        }
+    fn fixtures_dir(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
     }
 
-    fn volume(used: i64, total: i64) -> Volume {
-        Volume {
-            id: "v".into(),
-            name: "v".into(),
-            status: VolumeStatus::Normal,
-            raid_type: "shr".into(),
-            file_system: "btrfs".into(),
-            total_bytes: total,
-            used_bytes: used,
-        }
+    fn status_service(api: FixtureApi, cache: &std::path::Path) -> Service {
+        service(
+            Box::new(api),
+            Box::new(FixtureReleases::load(&fixtures_dir("synology-status")).unwrap()),
+            Some(cache.to_path_buf()),
+        )
+    }
+
+    fn status_of(service: &Service) -> NasStatus {
+        service.status("2026-11-29T12:00:00Z".parse().unwrap())
     }
 
     #[test]
     fn maps_calm_nas() {
-        let s = map_status(&calm(), None, None).unwrap();
+        let s = map_status(&calm()).unwrap();
         assert_eq!(s.system.unwrap().level, Level::Ok);
         assert_eq!(
             s.backups,
             Some(AreaState {
                 level: Level::Ok,
-                problems: vec!["checking: Backup to SNAIL".into()],
+                problems: vec!["checking: Backup to offsite".into()],
             })
         );
+        assert_eq!(s.uptime_s, None);
+        assert_eq!(s.update_counts, None);
+    }
+
+    #[test]
+    fn maps_area_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = FixtureApi::load(&fixtures_dir("synology-status")).unwrap();
+        let s = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
+        assert_eq!(s.uptime_s, Some(360_000));
+        assert_eq!(s.temperature_c, Some(41));
+        assert!((s.volume_used_pct.unwrap() - 73.0).abs() < 0.01);
+        assert_eq!(s.disk_count, Some(4));
+        assert_eq!(s.hottest_disk_c, Some(38));
+        assert_eq!(s.containers_running, Some((21, 21)));
+        assert_eq!(s.backup_tasks, Some(2));
+        assert_eq!(
+            s.update_counts,
+            Some(UpdatesCount {
+                behind: 2,
+                up_to_date: 3,
+                total: 5
+            })
+        );
+        assert_eq!(s.updates.unwrap().level, Level::Info);
     }
 
     #[test]
@@ -235,7 +335,7 @@ mod tests {
     fn backup_info_stays_ok_and_a_repair_is_info() {
         let mut st = calm();
         st.rows[1] = row(StatusArea::Volumes, Verdict::Info, &["volume_1 repairing"]);
-        let s = map_status(&st, None, None).unwrap();
+        let s = map_status(&st).unwrap();
         assert_eq!(s.backups.unwrap().level, Level::Ok);
         assert_eq!(s.volumes.unwrap().level, Level::Info);
     }
@@ -245,36 +345,14 @@ mod tests {
         let mut st = calm();
         st.rows
             .retain(|r| !matches!(r.area, StatusArea::Containers | StatusArea::Backups));
-        let s = map_status(&st, None, None).unwrap();
+        let s = map_status(&st).unwrap();
         assert!(s.containers.is_none());
         assert!(s.backups.is_none());
         assert!(s.system.is_some());
     }
 
     #[test]
-    fn stopped_containers_named() {
-        let list = ContainerList {
-            items: vec![
-                container("a", ContainerStatus::Running),
-                container("b", ContainerStatus::Stopped),
-                container("c", ContainerStatus::Running),
-            ],
-        };
-        let s = map_status(&calm(), Some(&list), None).unwrap();
-        assert_eq!(s.containers_running, Some((2, 3)));
-        assert_eq!(s.stopped_containers, vec!["b".to_string()]);
-    }
-
-    #[test]
-    fn list_failure_gives_none_numbers() {
-        let s = map_status(&calm(), None, None).unwrap();
-        assert_eq!(s.containers_running, None);
-        assert!(s.stopped_containers.is_empty());
-        assert_eq!(s.volume_used_pct, None);
-    }
-
-    #[test]
-    fn all_unknown_is_a_failed_poll() {
+    fn nas_unreadable_ignores_updates_row() {
         let st = NasStatus {
             rows: vec![
                 row(StatusArea::System, Verdict::Unknown, &[]),
@@ -283,32 +361,69 @@ mod tests {
                 row(StatusArea::Updates, Verdict::Ok, &[]),
             ],
         };
-        assert_eq!(
-            map_status(&st, None, None).unwrap_err(),
-            "no data from the NAS"
-        );
+        assert_eq!(map_status(&st).unwrap_err(), "no data from the NAS");
+    }
+
+    #[test]
+    fn updates_unknown_maps_to_none_counts() {
+        let mut st = calm();
+        st.rows[5] = row(StatusArea::Updates, Verdict::Unknown, &[]);
+        let s = map_status(&st).unwrap();
+        assert_eq!(s.update_counts, None);
+        assert_eq!(s.updates.unwrap().level, Level::Unknown);
     }
 
     #[test]
     fn fullest_volume_wins() {
-        let list = VolumeList {
-            items: vec![volume(50, 100), volume(90, 100), volume(10, 100)],
-        };
-        let s = map_status(&calm(), None, Some(&list)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut api = FixtureApi::load(&fixtures_dir("synology")).unwrap();
+        let first = api.storage.volumes[0].clone();
+        api.storage.volumes = [50, 90, 10]
+            .iter()
+            .enumerate()
+            .map(|(i, used)| {
+                let mut v = first.clone();
+                v.id = format!("volume_{}", i + 1);
+                v.size.total = "100".into();
+                v.size.used = used.to_string();
+                v
+            })
+            .collect();
+        let s = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
         assert_eq!(s.volume_used_pct, Some(90.0));
     }
 
     #[test]
-    fn checking_backup_through_real_status() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/synology");
-        let service = Service::new(
-            Box::new(FixtureApi::load(&dir).unwrap()),
-            jiff::tz::TimeZone::UTC,
-        );
-        let status = service.status("2026-11-29T12:00:00Z".parse().unwrap());
-        let s = map_status(&status, None, None).unwrap();
+    fn reads_the_nas_without_a_cache_dir() {
+        let api = FixtureApi::load(&fixtures_dir("synology")).unwrap();
+        let releases = FixtureReleases::load(&fixtures_dir("synology-status")).unwrap();
+        let st = status_of(&service(Box::new(api), Box::new(releases), None));
+        let s = map_status(&st).unwrap();
+        assert!(s.volumes.is_some() && s.containers.is_some(), "{s:?}");
+    }
+
+    #[test]
+    fn backup_checking_stays_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = FixtureApi::load(&fixtures_dir("synology")).unwrap();
+        let s = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
         let backups = s.backups.expect("backups row");
         assert_eq!(backups.level, Level::Ok);
         assert!(backups.problems[0].starts_with("checking:"), "{backups:?}");
+    }
+
+    /// Source labels read on the first poll are reused from the cache dir
+    /// when the container read fails on the next.
+    #[test]
+    fn label_sources_survive_failed_inspection() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = FixtureApi::load(&fixtures_dir("synology-status")).unwrap();
+        let first = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
+        assert_eq!(first.update_counts.unwrap().total, 5);
+
+        let mut api = FixtureApi::load(&fixtures_dir("synology-status")).unwrap();
+        api.fail_only = vec!["container"];
+        let second = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
+        assert_eq!(second.update_counts, first.update_counts);
     }
 }

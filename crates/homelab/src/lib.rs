@@ -37,7 +37,11 @@ pub struct ParsedHomelab {
 impl ParsedDashboard for ParsedHomelab {
     /// Builds the in-memory caches and the http client. No network traffic.
     fn prepare(self: Box<Self>, ctx: &PrepareContext) -> anyhow::Result<Arc<dyn Dashboard>> {
-        Ok(Arc::new(HomelabDashboard::new(self.config, ctx.timezone)?))
+        Ok(Arc::new(HomelabDashboard::new(
+            self.config,
+            ctx.timezone,
+            ctx.data_dir,
+        )?))
     }
 }
 

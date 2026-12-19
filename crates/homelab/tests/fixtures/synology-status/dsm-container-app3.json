@@ -1,0 +1,29 @@
+{
+  "data": {
+    "details": {
+      "Config": {
+        "Image": "example/app3:v1.0.0",
+        "Labels": {
+          "org.opencontainers.image.source": "https://github.com/example/app3"
+        }
+      },
+      "Name": "/app3",
+      "State": {
+        "Dead": false,
+        "Paused": false,
+        "Restarting": false,
+        "Running": true,
+        "Status": "running",
+        "StartedAt": "2026-04-08T19:46:34.627081493Z",
+        "FinishedAt": "0001-01-01T00:00:00Z",
+        "ExitCode": 0,
+        "OOMKilled": false
+      }
+    },
+    "profile": {
+      "name": "app3",
+      "image": "example/app3:v1.0.0"
+    }
+  },
+  "success": true
+}

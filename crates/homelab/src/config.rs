@@ -47,6 +47,8 @@ pub struct SynologyConfig {
     pub password: String,
     pub insecure_tls: bool,
     pub auth_version: u32,
+    /// Lifts GitHub's release-lookup rate limit; `None` looks up anonymously.
+    pub github_token: Option<String>,
 }
 
 /// The Pi-hole checked with DNS lookups; no secret.
@@ -100,6 +102,10 @@ impl std::fmt::Debug for SynologyConfig {
             .field("password", &REDACTED)
             .field("insecure_tls", &self.insecure_tls)
             .field("auth_version", &self.auth_version)
+            .field(
+                "github_token",
+                &self.github_token.as_ref().map(|_| REDACTED),
+            )
             .finish()
     }
 }
@@ -144,10 +150,45 @@ struct RawSynology {
     username_env: Option<String>,
     password_secret: Option<String>,
     password_env: Option<String>,
+    #[serde(default, deserialize_with = "name_only")]
+    github_token_secret: Option<String>,
+    #[serde(default, deserialize_with = "name_only")]
+    github_token_env: Option<String>,
+    /// Never read: only here so a literal token is refused, not ignored.
+    #[serde(default, rename = "github_token", deserialize_with = "refuse")]
+    _github_token: Option<()>,
     #[serde(default)]
     insecure_tls: bool,
     #[serde(default = "default_auth_version")]
     auth_version: u32,
+}
+
+/// Prefixes GitHub puts on its tokens.
+const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+
+/// A secret's file or variable name. Anything else fails without echoing the
+/// value, which may be the secret itself: a later "not found" error would
+/// print the name.
+fn name_only<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    match toml::Value::deserialize(d)? {
+        toml::Value::String(s) if GITHUB_TOKEN_PREFIXES.iter().any(|p| s.starts_with(p)) => {
+            Err(serde::de::Error::custom(
+                "looks like a token: put the token in a secret file and give its name",
+            ))
+        }
+        toml::Value::String(s) => Ok(Some(s)),
+        _ => Err(serde::de::Error::custom(
+            "must be the name of a secret, a string",
+        )),
+    }
+}
+
+/// A literal secret in the config file: refused without echoing it.
+fn refuse<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<()>, D::Error> {
+    toml::Value::deserialize(d)?;
+    Err(serde::de::Error::custom(
+        "put the token in a secret file: use github_token_secret or github_token_env",
+    ))
 }
 
 #[derive(Deserialize)]
@@ -286,6 +327,17 @@ pub fn parse_config(
                     s.password_secret.as_deref(),
                     s.password_env.as_deref(),
                 )?,
+                github_token: (s.github_token_secret.is_some() || s.github_token_env.is_some())
+                    .then(|| {
+                        secrets.resolve(
+                            "homelab.synology",
+                            "github_token",
+                            s.github_token_secret.as_deref(),
+                            s.github_token_env.as_deref(),
+                        )
+                    })
+                    .transpose()?
+                    .filter(|t| !t.is_empty()),
                 host: s.host,
                 insecure_tls: s.insecure_tls,
                 auth_version: s.auth_version,
@@ -332,6 +384,7 @@ mod tests {
             ("unifi_pass", "SECRETPASS\n"),
             ("nas_user", "SECRETNASUSER\n"),
             ("nas_pass", "SECRETNASPASS\n"),
+            ("gh_token", "SECRETGHTOKEN\n"),
         ] {
             fs::write(dir.path().join(name), value).unwrap();
         }
@@ -549,6 +602,73 @@ password_secret = "unifi_pass"
                 }
                 assert!(dump.contains("<redacted>"));
             }
+        }
+    }
+
+    const NAS: &str = "[homelab.synology]\nhost = \"h\"\nusername_secret = \"nas_user\"\npassword_secret = \"nas_pass\"\n";
+
+    fn nas(extra: &str) -> Result<SynologyConfig, ConfigError> {
+        let s = secrets_dir();
+        parse_str(&format!("{NAS}{extra}"), s.path()).map(|c| c.unwrap().synology.unwrap())
+    }
+
+    #[test]
+    fn github_token_absent() {
+        assert_eq!(nas("").unwrap().github_token, None);
+    }
+
+    #[test]
+    fn github_token_present() {
+        let c = nas("github_token_secret = \"gh_token\"\n").unwrap();
+        assert_eq!(c.github_token.as_deref(), Some("SECRETGHTOKEN"));
+    }
+
+    #[test]
+    fn github_token_from_env() {
+        // SAFETY: a variable no other test reads.
+        unsafe { std::env::set_var("TABLICA_TEST_GH_TOKEN", " ENVTOKEN \n") };
+        let c = nas("github_token_env = \"TABLICA_TEST_GH_TOKEN\"\n").unwrap();
+        assert_eq!(c.github_token.as_deref(), Some("ENVTOKEN"));
+    }
+
+    #[test]
+    fn empty_github_token_is_no_token() {
+        let s = secrets_dir();
+        fs::write(s.path().join("gh_empty"), "  \n").unwrap();
+        let toml = format!("{NAS}github_token_secret = \"gh_empty\"\n");
+        let c = parse_str(&toml, s.path())
+            .unwrap()
+            .unwrap()
+            .synology
+            .unwrap();
+        assert_eq!(c.github_token, None);
+    }
+
+    #[test]
+    fn github_token_redacted_in_debug() {
+        let c = nas("github_token_secret = \"gh_token\"\n").unwrap();
+        for dump in [format!("{c:?}"), format!("{c:#?}")] {
+            assert!(!dump.contains("SECRETGHTOKEN"), "{dump}");
+            assert!(dump.contains("github_token"), "{dump}");
+        }
+    }
+
+    #[test]
+    fn github_token_bad_type_error_hides_value() {
+        for extra in [
+            "github_token = 424242\n",
+            "github_token = \"ghp_literal\"\n",
+            "github_token_secret = 424242\n",
+            "github_token_env = [\"424242\"]\n",
+            "github_token_secret = \"ghp_literal\"\n",
+            "github_token_env = \"github_pat_literal\"\n",
+        ] {
+            let err = nas(extra).unwrap_err().to_string();
+            assert!(err.contains("github_token"), "{extra}: {err}");
+            assert!(
+                !err.contains("424242") && !err.contains("_literal"),
+                "{err}"
+            );
         }
     }
 }
