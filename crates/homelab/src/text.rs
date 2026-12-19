@@ -109,171 +109,9 @@ pub fn tasks_stale(at: DateTime<Tz>, today: NaiveDate) -> String {
     }
 }
 
-// ---- right column: health -------------------------------------------------
+// ---- header: weather and freshness ---------------------------------------
 
-/// The label above the calm state's status rows.
-pub const HOMELAB_LABEL: &str = "Homelab";
-pub const FORECAST_LABEL: &str = "Prognoza";
-pub const ROW_INTERNET: &str = "Internet";
-pub const ROW_NETWORK: &str = "Sieć";
-pub const ROW_NAS: &str = "NAS";
-pub const ROW_DISK: &str = "Dysk";
-pub const ROW_UPDATES: &str = "Aktualizacje";
-pub const ROW_ALARMS: &str = "Alarmy";
-/// A row value that could not be read.
-pub const UNKNOWN: &str = "?";
-/// A row value that is fine but has no number.
-pub const OK: &str = "✓";
-pub const UPDATES_MARK: &str = "↑";
-/// U+26A0: Inter has no flag glyph (U+2691).
-pub const ALARMS_MARK: &str = "⚠";
-
-pub const UNIFI_NO_DATA: &str = "UniFi: brak danych";
-pub const NAS_NO_DATA: &str = "NAS: brak danych";
 pub const WEATHER_NO_DATA: &str = "Pogoda: brak danych";
-pub const DEVICES_PROBLEM: &str = "Urządzenia: problem";
-pub const WIFI_PROBLEM: &str = "Wi-Fi: problemy";
-pub const WIRED_PROBLEM: &str = "Sieć przewodowa: problemy";
-pub const NAS_WARNING: &str = "NAS: ostrzeżenie";
-pub const VOLUMES_PROBLEM: &str = "Wolumin: problem";
-pub const DISKS_PROBLEM: &str = "Dyski: problem";
-pub const BACKUPS_PROBLEM: &str = "Kopia zapasowa: problem";
-pub const CONTAINERS_PROBLEM: &str = "Kontenery: problem";
-pub const TWYDO_SYNC: &str = "Twydo: synchronizacja";
-pub const ROW_DNS: &str = "DNS";
-pub const DNS_DOWN: &str = "DNS nie działa";
-pub const DNS_NO_ANSWER: &str = "Pi-hole nie odpowiada";
-pub const DNS_BLOCKING_OFF: &str = "DNS: blokowanie wyłączone";
-pub const DNS_HOME_ZONE: &str = "DNS: brak strefy domowej";
-pub const DNS_NO_DATA: &str = "DNS: brak danych";
-
-/// Polish plural form index: 0 for one, 1 for 2–4 (not 12–14), 2 otherwise.
-fn plural(n: usize) -> usize {
-    match (n % 10, n % 100) {
-        _ if n == 1 => 0,
-        (2..=4, r) if !(12..=14).contains(&r) => 1,
-        _ => 2,
-    }
-}
-
-/// "1 urządzenie offline", "2 urządzenia offline", "5 urządzeń offline"
-pub fn devices_offline(n: usize) -> String {
-    let word = ["urządzenie", "urządzenia", "urządzeń"][plural(n)];
-    format!("{n} {word} offline")
-}
-
-/// "przerwa", "przerwy", "przerw"
-pub fn przerwy(n: usize) -> &'static str {
-    ["przerwa", "przerwy", "przerw"][plural(n)]
-}
-
-/// "1 klient", "21 klientów" (a masculine-personal noun: 2–4 take the genitive too).
-pub fn clients(n: usize) -> String {
-    if n == 1 {
-        "1 klient".to_string()
-    } else {
-        format!("{n} klientów")
-    }
-}
-
-/// "Internet 1 nie działa"
-pub fn wan_down(name: &str) -> String {
-    format!("{name} nie działa")
-}
-
-/// "Internet 1: słabe łącze"
-pub fn wan_weak(name: &str) -> String {
-    format!("{name}: słabe łącze")
-}
-
-/// "od 14:20"
-pub fn since(at: &str) -> String {
-    format!("od {at}")
-}
-
-/// "działa Internet 2"
-pub fn works(name: &str) -> String {
-    format!("działa {name}")
-}
-
-/// "120 ms"
-pub fn ms(n: i64) -> String {
-    format!("{n} ms")
-}
-
-/// "97%", followed by " w 24h" when the window is a day.
-pub fn availability(pct: f64, day_window: bool) -> String {
-    if day_window {
-        format!("{pct:.0}% w 24h")
-    } else {
-        format!("{pct:.0}%")
-    }
-}
-
-/// "2 przerwy w 24h"
-pub fn outages(n: usize) -> String {
-    format!("{n} {} w 24h", przerwy(n))
-}
-
-/// "73%"
-pub fn percent(pct: f64) -> String {
-    format!("{pct:.0}%")
-}
-
-/// "2 do adopcji"
-pub fn devices_pending(n: usize) -> String {
-    format!("{n} do adopcji")
-}
-
-// Notes after a row's or chip's value, for an area at info.
-
-/// The mark of an area at info, in place of `✓`.
-pub const INFO_MARK: &str = "⚠";
-/// Between a value and its note, and between notes.
-pub const NOTE_SEP: &str = " · ";
-/// A volume or pool being repaired.
-pub const REPAIRING: &str = "odbudowa";
-
-/// "2 przerwy": past outages, without the window.
-pub fn outages_note(n: usize) -> String {
-    format!("{n} {}", przerwy(n))
-}
-
-/// "99,8%": cut, not rounded, to one decimal, so it never reads as 100%.
-pub fn availability_note(pct: f64) -> String {
-    let tenths = (pct * 10.0).floor() as i64;
-    format!("{},{}%", tenths / 10, tenths % 10)
-}
-
-/// "Internet 2: 1 przerwa"
-pub fn named(name: &str, note: &str) -> String {
-    format!("{name}: {note}")
-}
-
-/// "1 aktualizuje", "3 aktualizują"
-pub fn upgrading(n: usize) -> String {
-    let verb = if plural(n) == 1 {
-        "aktualizują"
-    } else {
-        "aktualizuje"
-    };
-    format!("{n} {verb}")
-}
-
-/// "1 w konfiguracji": provisioning or adopting.
-pub fn configuring(n: usize) -> String {
-    format!("{n} w konfiguracji")
-}
-
-/// "2 słabe Wi-Fi": clients with a poor Wi-Fi experience.
-pub fn poor_wifi(n: usize) -> String {
-    format!("{n} słabe Wi-Fi")
-}
-
-/// "+2"
-pub fn more_cards(n: usize) -> String {
-    format!("+{n}")
-}
 
 /// "14:20" on `today`, otherwise "28.11 23:40".
 pub fn stamp(at: DateTime<Tz>, today: NaiveDate) -> String {
@@ -289,19 +127,6 @@ pub fn stamp(at: DateTime<Tz>, today: NaiveDate) -> String {
 pub fn as_of(at: DateTime<Tz>, today: NaiveDate) -> String {
     format!("stan na {}", stamp(at, today))
 }
-
-/// Cuts `s` to `max` characters, the last being "…".
-pub fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
-}
-
-// ---- right column: weather ------------------------------------------------
 
 /// Rounded whole degrees with a typographic minus ("−2°"); never "−0°".
 pub fn temp(c: f32) -> String {
@@ -338,6 +163,271 @@ pub fn precip(kind: PrecipKind, at: NaiveTime) -> String {
         PrecipKind::Snow => "śnieg",
     };
     format!("{word} od {}", hhmm(at))
+}
+
+// ---- right pane: status board, in English ---------------------------------
+
+/// The status board's strings. The right pane is in English; everything else
+/// stays Polish.
+pub(crate) mod en {
+    use chrono::{DateTime, NaiveDate};
+    use chrono_tz::Tz;
+
+    pub const NETWORK: &str = "Network";
+    pub const NAS: &str = "NAS";
+    pub const STORAGE: &str = "Storage";
+    pub const DISKS: &str = "Disks";
+    pub const CONTAINERS: &str = "Containers";
+    pub const BACKUPS: &str = "Backups";
+    pub const UPDATES: &str = "Updates";
+    pub const DNS: &str = "DNS";
+    pub const TWYDO_SYNC: &str = "Twydo sync";
+    /// A no-data tile's line 1, in place of the numbers.
+    pub const WAN: &str = "WAN";
+    pub const WIFI: &str = "Wi-Fi";
+    pub const LAN: &str = "LAN";
+    pub const OFFLINE: &str = "offline";
+    pub const NO_DATA: &str = "no data";
+    pub const SIGNAL_OK: &str = "signal OK";
+    pub const FIRMWARE_OK: &str = "firmware OK";
+    /// The wired tile's line 3 when the firmware updates could not be read.
+    pub const FIRMWARE_UNKNOWN: &str = "firmware ?";
+    pub const PROBLEM: &str = "problem";
+    pub const PIHOLE_DOWN: &str = "Pi-hole not answering";
+    pub const BLOCKING_OFF: &str = "blocking off";
+    /// A value that could not be read.
+    pub const UNKNOWN: &str = "?";
+    /// A big number that could not be read.
+    pub const DASH: &str = "–";
+    /// Between the parts of a note or a strip.
+    pub const SEP: &str = " · ";
+    /// Between an area's problem lines on a row's second line.
+    pub const PROBLEM_SEP: &str = "; ";
+    /// The strip's label for devices waiting to be adopted.
+    pub const PENDING: &str = "pending";
+
+    fn counted(n: usize, one: &str, many: &str) -> String {
+        format!("{n} {}", if n == 1 { one } else { many })
+    }
+
+    /// The largest whole unit: "14 min", "5 h", "1 day", "12 days"; never "0 min".
+    pub fn uptime(secs: i64) -> String {
+        let secs = secs.max(0);
+        if secs >= 86_400 {
+            counted((secs / 86_400) as usize, "day", "days")
+        } else if secs >= 3600 {
+            format!("{} h", secs / 3600)
+        } else {
+            format!("{} min", (secs / 60).max(1))
+        }
+    }
+
+    /// "up 12 days"
+    pub fn up(secs: i64) -> String {
+        format!("up {}", uptime(secs))
+    }
+
+    /// "down 14 min"
+    pub fn down(secs: i64) -> String {
+        format!("down {}", uptime(secs))
+    }
+
+    /// "99.98%"; a full "100%" without decimals, which would not fit a tile.
+    pub fn pct2(pct: f64) -> String {
+        match format!("{pct:.2}") {
+            s if s == "100.00" => "100%".to_string(),
+            s => format!("{s}%"),
+        }
+    }
+
+    /// "73%"
+    pub fn pct0(pct: f64) -> String {
+        format!("{pct:.0}%")
+    }
+
+    /// "13 ms"
+    pub fn ms(n: i64) -> String {
+        format!("{n} ms")
+    }
+
+    /// "41°C"
+    pub fn deg(c: i64) -> String {
+        format!("{c}°C")
+    }
+
+    /// "1 AP", "3 APs"
+    pub fn aps(n: usize) -> String {
+        counted(n, "AP", "APs")
+    }
+
+    /// "2 sw."
+    pub fn switches(n: usize) -> String {
+        format!("{n} sw.")
+    }
+
+    /// The word after a client count: "client", "clients".
+    pub fn clients(n: usize) -> &'static str {
+        if n == 1 { "client" } else { "clients" }
+    }
+
+    /// "2 weak"
+    pub fn weak(n: usize) -> String {
+        format!("{n} weak")
+    }
+
+    /// "1 FW update", "2 FW updates"
+    pub fn fw_updates(n: usize) -> String {
+        counted(n, "FW update", "FW updates")
+    }
+
+    /// "5/5 devices"
+    pub fn devices(online: usize, total: usize) -> String {
+        format!("{online}/{total} devices")
+    }
+
+    /// "⚠ 1 alarm", "⚠ 3 alarms"
+    pub fn alarms(n: usize) -> String {
+        format!("⚠ {}", counted(n, "alarm", "alarms"))
+    }
+
+    /// "1 task", "2 tasks"
+    pub fn tasks(n: usize) -> String {
+        counted(n, "task", "tasks")
+    }
+
+    /// "2 behind"
+    pub fn behind(n: usize) -> String {
+        format!("{n} behind")
+    }
+
+    /// "2 unchecked": containers whose release could not be looked up.
+    pub fn unchecked(n: usize) -> String {
+        format!("{n} unchecked")
+    }
+
+    /// "19/21"
+    pub fn ratio(n: usize, total: usize) -> String {
+        format!("{n}/{total}")
+    }
+
+    /// "as of 14:05" today, "as of 17.12" from an earlier day.
+    pub fn as_of(at: DateTime<Tz>, today: NaiveDate) -> String {
+        if at.date_naive() == today {
+            format!("as of {}", at.format("%H:%M"))
+        } else {
+            format!("as of {}", at.format("%d.%m"))
+        }
+    }
+
+    /// "via Internet 2"
+    pub fn via(name: &str) -> String {
+        format!("via {name}")
+    }
+
+    /// "1 outage", "2 outages"
+    pub fn outages(n: usize) -> String {
+        counted(n, "outage", "outages")
+    }
+
+    /// "Internet 2 offline"
+    pub fn wan_offline(name: &str) -> String {
+        format!("{name} {OFFLINE}")
+    }
+
+    /// "Internet 2: 2 outages"
+    pub fn named(name: &str, what: &str) -> String {
+        format!("{name}: {what}")
+    }
+
+    /// "offline: Garage AP, Attic SW"
+    pub fn listed(label: &str, names: &[&str]) -> String {
+        format!("{label}: {}", names.join(", "))
+    }
+
+    /// "home zone missing: nas.home.example"
+    pub fn home_zone(name: &str) -> String {
+        format!("home zone missing: {name}")
+    }
+}
+
+#[cfg(test)]
+mod en_tests {
+    use super::en;
+    use chrono::{NaiveDate, TimeZone};
+    use chrono_tz::Europe::Warsaw;
+
+    #[test]
+    fn en_formatters() {
+        for (secs, want) in [
+            (14 * 60, "14 min"),
+            (5 * 3600, "5 h"),
+            (86_400, "1 day"),
+            (12 * 86_400, "12 days"),
+            (59, "1 min"),
+            (3599, "59 min"),
+            (86_399, "23 h"),
+        ] {
+            assert_eq!(en::uptime(secs), want, "{secs}");
+        }
+        assert_eq!(en::up(12 * 86_400), "up 12 days");
+        assert_eq!(en::down(14 * 60), "down 14 min");
+        assert_eq!(en::pct2(99.98), "99.98%");
+        // "100.00%" does not fit a tile.
+        assert_eq!(en::pct2(100.0), "100%");
+        assert_eq!(en::pct2(99.999), "100%");
+        assert_eq!(en::pct0(73.0), "73%");
+        assert_eq!(en::aps(1), "1 AP");
+        assert_eq!(en::aps(3), "3 APs");
+        assert_eq!(en::switches(2), "2 sw.");
+        assert_eq!(en::clients(1), "client");
+        assert_eq!(en::clients(17), "clients");
+        assert_eq!(en::weak(2), "2 weak");
+        assert_eq!(en::fw_updates(1), "1 FW update");
+        assert_eq!(en::fw_updates(2), "2 FW updates");
+        assert_eq!(en::devices(5, 5), "5/5 devices");
+        assert_eq!(en::alarms(1), "⚠ 1 alarm");
+        assert_eq!(en::alarms(3), "⚠ 3 alarms");
+        assert_eq!(en::tasks(1), "1 task");
+        assert_eq!(en::tasks(2), "2 tasks");
+        assert_eq!(en::behind(2), "2 behind");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let at = |d, h, m| Warsaw.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+        assert_eq!(en::as_of(at(18, 14, 5), today), "as of 14:05");
+        assert_eq!(en::as_of(at(17, 23, 40), today), "as of 17.12");
+        assert_eq!(en::via("Internet 2"), "via Internet 2");
+        assert_eq!(en::outages(1), "1 outage");
+        assert_eq!(en::outages(2), "2 outages");
+        assert_eq!(
+            en::home_zone("nas.home.example"),
+            "home zone missing: nas.home.example"
+        );
+        assert_eq!(
+            [
+                en::NETWORK,
+                en::NAS,
+                en::TWYDO_SYNC,
+                en::OFFLINE,
+                en::NO_DATA
+            ],
+            ["Network", "NAS", "Twydo sync", "offline", "no data"]
+        );
+        assert_eq!(
+            [
+                en::SIGNAL_OK,
+                en::FIRMWARE_OK,
+                en::PROBLEM,
+                en::PIHOLE_DOWN,
+                en::BLOCKING_OFF
+            ],
+            [
+                "signal OK",
+                "firmware OK",
+                "problem",
+                "Pi-hole not answering",
+                "blocking off"
+            ]
+        );
+    }
 }
 
 #[cfg(test)]

@@ -67,7 +67,7 @@ pub enum Due {
 
 // Mirrored by the template (`templates/homelab.html`).
 /// Column height under the shared header: 480 − header − 2 × 12px `.L` padding.
-const COLUMN_PX: u32 = 480 - tablica_core::header::HEADER_PX - 24;
+pub(crate) const COLUMN_PX: u32 = 480 - tablica_core::header::HEADER_PX - 24;
 pub(crate) const HEADER_PX: u32 = 32;
 pub(crate) const ROW_PX: u32 = 32;
 pub(crate) const ROW2_PX: u32 = 56;

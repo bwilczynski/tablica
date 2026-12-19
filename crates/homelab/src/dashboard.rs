@@ -14,9 +14,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::board_view::SourceInput;
 use crate::config::{HomelabConfig, PiholeConfig, SynologyConfig, TwydoConfig, UnifiConfig};
 use crate::dns::Retry;
-use crate::health_view::SourceInput;
 use crate::pihole::{self, PiholeSnapshot};
 use crate::synology::{self, SynologySnapshot};
 use crate::tasks_view::{TWYDO_EVERY, TWYDO_STALE_AFTER};
@@ -73,7 +73,7 @@ impl Default for HomelabCaches {
     }
 }
 
-/// The homelab dashboard: Twydo tasks on the left, weather and health on the right.
+/// The homelab dashboard: Twydo tasks on the left, the status board on the right.
 /// Without a `[homelab]` section it shows the placeholder and polls nothing.
 pub struct HomelabDashboard {
     cfg: Option<HomelabConfig>,
@@ -452,7 +452,12 @@ mod tests {
             .unwrap();
         assert_eq!(dzis.get_attr("title").unwrap().to_string(), "Dziś");
         let right = ctx.get_attr("right").unwrap();
-        assert!(right.get_attr("calm").unwrap().is_true());
+        let tiles = right
+            .get_attr("network")
+            .unwrap()
+            .get_attr("tiles")
+            .unwrap();
+        assert_eq!(tiles.len(), Some(3));
     }
 
     #[tokio::test]

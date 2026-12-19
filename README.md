@@ -127,7 +127,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task, a three-day forecast and one row per homelab area on the right">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task; on the right a status board in English: three network tiles for WAN latency and availability, Wi-Fi access points and clients, switches and wired clients, then NAS rows for storage with a bar, disks, containers, backups, updates and DNS">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
@@ -138,42 +138,57 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   "pojutrze", then the date). Completed tasks and empty sections are left out, and a
   repeating task shows a repeat icon. With nothing overdue and nothing due this week, a
   coffee mug.
-- **Weather:** current conditions in the header, with a three-day forecast while all
-  is well (Open-Meteo).
-- **Homelab health:** one row per area (internet, network, DNS, NAS containers, disk),
-  from UniFi, Pi-hole and a Synology NAS. When something breaks, problem cards take the
-  forecast's place.
-- **Quiet by design:** a source that cannot be reached keeps its last good data with a
-  "stan na …" note, or shows a grey "brak danych" card on a cold start. Pi-hole is the
-  exception: one that stops answering gets a black "DNS nie działa" card, since no
-  answer is the problem itself.
+- **Weather:** current conditions in the header (Open-Meteo).
+- **Status board:** the right pane, in English. Network: one tile each for the WAN
+  (latency, availability, uptime), Wi-Fi (access points, clients) and the wired network
+  (switches, clients, firmware), from UniFi. NAS: rows for storage, disks, containers,
+  backups and updates from a Synology NAS, and a DNS row from Pi-hole. Everything comes
+  from `unifictl status` and `synoctl status`, with no other request to either.
+- **One layout:** a problem changes its own tile or row; nothing moves elsewhere. A
+  source that cannot be reached keeps its layout in grey with "no data", and "as of …"
+  when older data exists.
 
 <p align="center">
-  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black error card for a down internet link, dotted grey warning cards for the wired network and containers (Kontenery: problem, with the stopped ones named), and a healthy disk chip at the bottom">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black WAN tile reading offline, via Internet 2; a Wi-Fi tile with 2 weak clients; a dashed wired tile with a problem; the NAS temperature in a black tag; a containers row with the stopped ones named on a second line; and a black backups row reading failed: Cloud">
 </p>
 
 <p align="center"><em>The same dashboard with problems (sample data).</em></p>
 
 What counts as a problem:
 
-- An area the UniFi or Synology libraries rate warn or error gets a card (at most 3,
-  worst first, then `+N`): black for an error, dotted grey for a warning. Tablica adds no
-  thresholds of its own.
-- An area rated info (past Internet outages, a device upgrading, a volume being
-  repaired) gets no card: its row or chip shows `⚠` and a short note instead.
-- UniFi alarms and firmware updates are only counted, never a card.
-- A WAN that has been down since the gateway booted (`idle`) never gets a card.
-- Backups follow Synology's verdict, so a warning, suspended or failed job gets a card.
-- A source with no data at all gets a grey "brak danych" card, as the homelab itself may
-  be fine. Pi-hole is the exception (see below).
+- Levels come from the UniFi and Synology libraries; tablica adds no thresholds of its
+  own. A warning is a dashed tile or a `⚠` row; an error a black tile or row (`✗`). An
+  area rated info (past outages, weak Wi-Fi clients, containers behind on releases) keeps
+  its plain look with a note.
+- Names go on a row's second line (`stopped: …`, `failed: …`); offline, pending or
+  upgrading UniFi devices and a failing spare WAN go on a strip under the tiles. When
+  everything does not fit, the strip goes first, then second lines from the bottom up;
+  a dropped second line's text moves onto its row's first line, cut short with `…`.
+  Rows never are dropped.
+- UniFi alarms and the device count are shown in the Network label; the NAS uptime and
+  temperature in the NAS label, as a black tag when the NAS warns.
+- A WAN that has been down since the gateway booted (`idle`) is never a problem.
+- A source with no data at all is drawn grey with "no data", as the homelab itself may
+  be fine. Pi-hole is the exception: no answer is an error row ("Pi-hole not
+  answering").
 - Pi-hole is checked with real DNS lookups sent straight to it, not its API. No answer
-  for `example.com` is an error card; blocking off (the `blocked_name` not coming back
-  as `0.0.0.0`), or the `home_name` not resolving, is a warning.
+  for `example.com` is an error; blocking off (the `blocked_name` not coming back as
+  `0.0.0.0`), or the `home_name` not resolving, is a warning.
 
 Configure it with the `[homelab.*]` sections in `config.sample.toml`. Any section can
 be left out and its part of the screen is not drawn; with no `[homelab]` at all, the
-dashboard shows a placeholder. Its caches are in memory, so a restart starts with an
-empty screen until the first polls land.
+dashboard shows a placeholder. The homelab snapshots are kept in memory, so a restart
+starts with an empty screen until the first polls land.
+
+Update tracking makes outbound requests to GitHub and Codeberg for the latest release of
+each container whose image is pinned to a version tag (not `latest` or a digest),
+cached for 6 hours. The repository comes from the container's
+`org.opencontainers.image.source` label, or from the image name for a `ghcr.io` image;
+a container with neither, or one not looked up yet, counts as unchecked
+(`Updates 3/5 · 2 unchecked`). An optional token lifts
+GitHub's rate limit: name a secret file with `github_token_secret` or an environment
+variable with `github_token_env` (a literal `github_token` in the config is refused).
+Those release lookups are cached in a small on-disk cache in `data_dir/homelab/synoctl`.
 
 <a id="twydo-pairing"></a>
 **Twydo version.** This version needs a Twydo newer than 0.8.0 (protocol 6 with the

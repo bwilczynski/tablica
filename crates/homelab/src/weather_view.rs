@@ -1,28 +1,16 @@
 //! Weather for the homelab screen: the shared header's current conditions and
-//! note, and the forecast tiles of the calm right column.
+//! note.
 
-use chrono::{DateTime, Days, Timelike, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use chrono_tz::Tz;
-use serde::Serialize;
 use tablica_core::cache::{Stamped, is_stale};
 use tablica_core::header::HeaderWeather;
 use tablica_weather::{PRECIP_THRESHOLD, Weather};
 
 use crate::text;
 
-const FORECAST_DAYS: u64 = 3;
-
 /// Older than this (two 30-minute polls), the weather carries a "stan na" note.
 pub const WEATHER_STALE_AFTER: chrono::Duration = chrono::Duration::minutes(60);
-
-#[derive(Serialize, Debug, Clone, PartialEq)]
-pub struct ForecastDay {
-    pub label: String,
-    /// One of `clear|partly-cloudy|cloudy|fog|rain|snow|storm`.
-    pub icon: &'static str,
-    pub high: String,
-    pub low: String,
-}
 
 /// What the weather source gives the screen.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -30,7 +18,6 @@ pub struct WeatherParts {
     pub header: Option<HeaderWeather>,
     /// The header's note: stale, from an earlier day, or no data.
     pub note: Option<String>,
-    pub forecast: Vec<ForecastDay>,
 }
 
 /// `configured`: whether `[homelab.weather]` is set; nothing shows without it.
@@ -60,17 +47,6 @@ pub fn weather_parts(
             ..WeatherParts::default()
         };
     }
-    let forecast = (1..=FORECAST_DAYS)
-        .filter_map(|n| today.checked_add_days(Days::new(n)))
-        .filter_map(|date| {
-            w.day(date).map(|d| ForecastDay {
-                label: text::weekday_short2(date).to_string(),
-                icon: d.condition.icon(),
-                high: text::temp(d.max_c),
-                low: text::temp(d.min_c),
-            })
-        })
-        .collect();
     let detail: Vec<String> = [
         w.day(today).map(|d| text::high_low(d.max_c, d.min_c)),
         w.first_precip(today, now.hour(), PRECIP_THRESHOLD)
@@ -92,7 +68,6 @@ pub fn weather_parts(
             WEATHER_STALE_AFTER,
         )
         .then(|| text::as_of(fetched, today)),
-        forecast,
     }
 }
 
@@ -130,24 +105,6 @@ mod tests {
     }
 
     #[test]
-    fn forecast_moves_to_the_right_column_with_icons() {
-        let p = parts(&sample_weather(now()));
-        let fc: Vec<_> = p
-            .forecast
-            .iter()
-            .map(|d| (d.label.as_str(), d.icon, d.high.as_str(), d.low.as_str()))
-            .collect();
-        assert_eq!(
-            fc,
-            [
-                ("pn", "rain", "5°", "2°"),
-                ("wt", "clear", "7°", "0°"),
-                ("śr", "snow", "3°", "−2°"),
-            ]
-        );
-    }
-
-    #[test]
     fn stale_weather_moves_to_the_header_note() {
         let mut w = sample_weather(now());
         w.fetched_at = at(13, 29);
@@ -165,7 +122,6 @@ mod tests {
         let p = parts(&w);
         assert_eq!(p.header, None);
         assert_eq!(p.note.as_deref(), Some("stan na 28.11 23:40"));
-        assert!(p.forecast.is_empty());
 
         // Produced at 23:45, received at 00:02: yesterday's conditions are
         // not shown next to today's high/low.
@@ -175,7 +131,6 @@ mod tests {
         let p = parts(&w);
         assert_eq!(p.header, None);
         assert_eq!(p.note.as_deref(), Some("stan na 00:02"));
-        assert!(p.forecast.is_empty());
 
         w.data.current_at = Some(today.and_hms_opt(0, 0, 0).unwrap());
         assert!(parts(&w).header.is_some());
@@ -191,21 +146,6 @@ mod tests {
             weather_parts(false, Some(&w), now()),
             WeatherParts::default()
         );
-    }
-
-    #[test]
-    fn forecast_covers_three_days_after_today() {
-        let mut w = sample_weather(now());
-        w.data.later.pop();
-        let labels: Vec<String> = parts(&w).forecast.into_iter().map(|d| d.label).collect();
-        assert_eq!(labels, ["pn", "wt"]);
-
-        // A fourth day after today is never shown.
-        let mut w = sample_weather(now());
-        let mut extra = w.data.later[1].clone();
-        extra.date = extra.date.succ_opt().unwrap();
-        w.data.later.push(extra);
-        assert_eq!(parts(&w).forecast.len(), 3);
     }
 
     #[test]

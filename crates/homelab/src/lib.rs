@@ -1,9 +1,9 @@
 //! Homelab dashboard: Twydo tasks, weather and homelab health.
 
+pub mod board_view;
 pub mod config;
 pub mod dashboard;
 mod dns;
-pub mod health_view;
 mod measure;
 pub mod pihole;
 #[cfg(test)]
