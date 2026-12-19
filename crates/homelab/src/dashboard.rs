@@ -1,6 +1,7 @@
 //! The homelab dashboard's plug-in entry: caches, pollers and the view.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -80,11 +81,13 @@ pub struct HomelabDashboard {
     caches: Arc<HomelabCaches>,
     http: reqwest::Client,
     weather_base: String,
+    /// Holds `homelab/synoctl`, the NAS's release lookups and label sources.
+    data_dir: PathBuf,
 }
 
 impl HomelabDashboard {
     /// Builds the dashboard; no network traffic.
-    pub fn new(cfg: Option<HomelabConfig>, tz: Tz) -> anyhow::Result<Self> {
+    pub fn new(cfg: Option<HomelabConfig>, tz: Tz, data_dir: &Path) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(HTTP_CONNECT_TIMEOUT)
             .timeout(HTTP_TIMEOUT)
@@ -96,6 +99,7 @@ impl HomelabDashboard {
             caches: Arc::new(HomelabCaches::default()),
             http,
             weather_base: OPEN_METEO.to_owned(),
+            data_dir: data_dir.to_path_buf(),
         })
     }
 
@@ -107,6 +111,7 @@ impl HomelabDashboard {
             caches: Arc::new(HomelabCaches::default()),
             http: reqwest::Client::new(),
             weather_base: OPEN_METEO.to_owned(),
+            data_dir: PathBuf::new(),
         }
     }
 
@@ -119,6 +124,7 @@ impl HomelabDashboard {
             caches: Arc::new(caches),
             http: reqwest::Client::new(),
             weather_base: OPEN_METEO.to_owned(),
+            data_dir: PathBuf::new(),
         }
     }
 
@@ -211,9 +217,10 @@ impl Dashboard for HomelabDashboard {
         }
         if let Some(c) = cfg.synology {
             let caches = self.caches.clone();
+            let dir = self.data_dir.join("homelab/synoctl");
             handles.push(spawn("synology", HEALTH_EVERY).start(move || {
-                let (c, caches) = (c.clone(), caches.clone());
-                async move { poll_synology(&c, &caches.synology, LIBRARY_TIMEOUT).await }
+                let (c, caches, dir) = (c.clone(), caches.clone(), dir.clone());
+                async move { poll_synology(&c, &caches.synology, &dir, LIBRARY_TIMEOUT).await }
             }));
         }
         if let Some(c) = cfg.pihole {
@@ -361,10 +368,11 @@ async fn poll_unifi(
 async fn poll_synology(
     cfg: &SynologyConfig,
     cache: &SourceCache<SynologySnapshot>,
+    cache_dir: &Path,
     timeout: Duration,
 ) -> Outcome {
-    let r = synology::fetch(cfg, timeout).await;
-    // Stamped when the status was read, not when the slower lists finished.
+    let r = synology::fetch(cfg, cache_dir, timeout).await;
+    // Stamped when the status was read, not when the snapshot was stored.
     store("synology", cache, r, |s| s.status_at)
 }
 

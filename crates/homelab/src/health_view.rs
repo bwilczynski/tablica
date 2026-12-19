@@ -1074,7 +1074,7 @@ mod tests {
         );
         let status = service.status("2026-11-29T12:00:00Z".parse().unwrap());
         let mut s = calm_synology(now());
-        s.data = crate::synology::map_status(&status, None, None).unwrap();
+        s.data = crate::synology::map_status(&status).unwrap();
         let containers = s.data.containers.as_ref().expect("containers row");
         assert_eq!(containers.level, Level::Warn);
         assert_eq!(

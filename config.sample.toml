@@ -61,6 +61,8 @@ longitude = 21.0
 # password_secret = "dsm_password"
 # insecure_tls = true
 # auth_version = 6
+# github_token_secret = "github_token" # optional; lifts GitHub's rate limit for release lookups
+# github_token_env = "GITHUB_TOKEN"     # or: read it from an environment variable
 #
 # [homelab.pihole]
 # host = "192.0.2.53"              # an IP, not a name; ":port" if not 53

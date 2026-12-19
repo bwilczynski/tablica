@@ -15,7 +15,7 @@ use crate::config::{
 };
 use crate::dashboard::{HomelabCaches, HomelabDashboard};
 use crate::pihole::PiholeSnapshot;
-use crate::synology::{AreaState, SynologySnapshot};
+use crate::synology::{AreaState, SynologySnapshot, UpdatesCount};
 use crate::twydo::{TaskKind, TaskRow, TwydoSnapshot};
 use crate::unifi::{DevicesState, Level, UnifiSnapshot, WanState, WifiState, WiredState};
 
@@ -147,11 +147,21 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
             containers: ok(),
             backups: Some(AreaState {
                 level: Level::Ok,
-                problems: vec!["checking: Backup to SNAIL".into()],
+                problems: vec!["checking: Backup to offsite".into()],
             }),
-            containers_running: Some((21, 21)),
-            stopped_containers: vec![],
+            updates: ok(),
+            uptime_s: Some(100 * 3600),
+            temperature_c: Some(41),
             volume_used_pct: Some(73.0),
+            disk_count: Some(4),
+            hottest_disk_c: Some(38),
+            containers_running: Some((21, 21)),
+            backup_tasks: Some(2),
+            update_counts: Some(UpdatesCount {
+                behind: 0,
+                up_to_date: 5,
+                total: 5,
+            }),
             status_at: at,
         },
         fetched_at: at,
@@ -225,6 +235,7 @@ pub fn sample_config() -> HomelabConfig {
             password: "p".into(),
             insecure_tls: false,
             auth_version: 6,
+            github_token: None,
         }),
         pihole: Some(PiholeConfig {
             server: "192.0.2.53:53".parse().unwrap(),
@@ -367,6 +378,5 @@ fn problem_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
         problems: vec!["stopped: immich_server, grafana".into()],
     });
     s.data.containers_running = Some((19, 21));
-    s.data.stopped_containers = vec!["immich_server".into(), "grafana".into()];
     s
 }
