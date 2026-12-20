@@ -35,7 +35,8 @@
 
   /* Right column: the status board. Mirrored by the constants at
      the top of src/board_view.rs; keep them equal: section label 20
-     (LABEL_PX), gap between network and rows 12 (GAP_PX), tiles 92 with
+     (LABEL_PX), gap between network and rows 18 (GAP_PX), 12 when
+     the board is full (TIGHT_GAP_PX), tiles 92 with
      their 8px margin (TILES_PX), strip 26 with its 6px margin (STRIP_PX),
      row 33 (ROW_PX; the last 32), a row's second line +20 (LINE2_PX). Content 312px
      wide: three 100px tiles, 6px apart. */
@@ -46,7 +47,8 @@
   .R .lbl .nt { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .R .lbl .up.tp { flex-shrink: 0; }
   .R .lbl .up.hot { background: #000; color: #fff; font-weight: 700; line-height: 14px; padding: 0 5px; border-radius: 4px; flex-shrink: 0; }
-  .net + .sec { margin-top: 12px; }
+  .net + .sec { margin-top: 18px; }
+  .net + .sec.tight { margin-top: 12px; }
   .tiles { display: flex; gap: 6px; height: 84px; margin-top: 8px; flex-shrink: 0; }
   .tile { flex: 1; min-width: 0; height: 84px; border: 1px solid #555; border-radius: 8px; padding: 6px 7px; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; }
   .tile .h { display: flex; align-items: center; gap: 5px; height: 22px; font-size: 13px; font-weight: 700; }
@@ -128,7 +130,7 @@
     </div>
     {%- endif %}
     {%- if right.rows or right.twydo %}
-    <div class="sec">
+    <div class="sec{% if right.tight %} tight{% endif %}">
       {%- if right.rows %}
       {% set rs = right.rows %}<div class="lbl"><div>{{ rs.label }}</div>{% if rs.note or rs.temp %}<div class="nt">{% if rs.note %}<div class="up">{{ rs.note }}</div>{% endif %}{% if rs.note and rs.temp %}<div class="up">·</div>{% endif %}{% if rs.temp %}<div class="up tp{% if rs.hot %} hot{% endif %}">{{ rs.temp }}</div>{% endif %}</div>{% endif %}</div>
       {%- for r in right.rows.rows %}{{ row(r) }}{% endfor %}

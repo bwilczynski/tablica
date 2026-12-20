@@ -18,8 +18,9 @@ use crate::unifi::{Level, UnifiSnapshot};
 // Mirrored by the `.R` styles in `templates/homelab.html`; keep them equal.
 /// A section label with its rule.
 pub(crate) const LABEL_PX: u32 = 20;
-/// Between the network and the rows.
-pub(crate) const GAP_PX: u32 = 12;
+/// Between the network and the rows; `TIGHT_GAP_PX` when the board is full.
+pub(crate) const GAP_PX: u32 = 18;
+pub(crate) const TIGHT_GAP_PX: u32 = 12;
 pub(crate) const TILES_PX: u32 = 92;
 pub(crate) const STRIP_PX: u32 = 26;
 /// With its 1px divider; the last row has none and is 32.
@@ -96,6 +97,9 @@ pub struct Board {
     pub network: Option<Network>,
     pub rows: Option<RowSection>,
     pub twydo: Option<Row>,
+    /// The gap above the rows closed to `TIGHT_GAP_PX`: the first thing
+    /// `fit` gives up.
+    pub tight: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -209,6 +213,7 @@ pub fn build_board(inputs: &HealthInputs) -> Board {
             note: Some(pl::sync_headline(headline)),
             ..Row::new(Look::Warn, pl::TWYDO_SYNC, "")
         }),
+        tight: false,
     };
     fit(&mut b);
     b
@@ -631,8 +636,17 @@ pub(crate) fn height(b: &Board) -> u32 {
     let all_rows = b.rows.iter().flat_map(|s| &s.rows).chain(&b.twydo);
     let rows = b.rows.as_ref().map_or(0, |_| LABEL_PX) + all_rows.map(row_height).sum::<u32>()
         - u32::from(b.rows.as_ref().is_some_and(|s| !s.rows.is_empty()) || b.twydo.is_some());
-    let gap = if network > 0 && rows > 0 { GAP_PX } else { 0 };
+    let gap = if network > 0 && rows > 0 {
+        gap_px(b)
+    } else {
+        0
+    };
     network + gap + rows
+}
+
+/// The gap between the network and the rows, when both are drawn.
+pub(crate) fn gap_px(b: &Board) -> u32 {
+    if b.tight { TIGHT_GAP_PX } else { GAP_PX }
 }
 
 /// Drops a row's second line; its text moves to the first line's note, where
@@ -646,10 +660,27 @@ fn drop_line2(r: &mut Row) {
     }
 }
 
-/// Drops, until the board fits: the Twydo row's second line, the strip, then
-/// rows' second lines from the last up. Rows and tiles stay.
+/// Gives up, until the board fits: the wider gap, the Twydo row's second
+/// line, the strip, then rows' second lines from the last up. Rows and tiles
+/// stay. The wider gap comes back if the board fits with it once the rest is
+/// shed.
 fn fit(b: &mut Board) {
-    let fits = |b: &Board| height(b) <= COLUMN_PX;
+    if fits(b) {
+        return;
+    }
+    b.tight = true;
+    shed(b);
+    b.tight = false;
+    if !fits(b) {
+        b.tight = true;
+    }
+}
+
+fn fits(b: &Board) -> bool {
+    height(b) <= COLUMN_PX
+}
+
+fn shed(b: &mut Board) {
     if fits(b) {
         return;
     }
