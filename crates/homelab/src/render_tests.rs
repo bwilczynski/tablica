@@ -201,7 +201,7 @@ fn row_bands(b: &Board) -> Vec<Range<u32>> {
             y += board_view::STRIP_PX;
         }
         if b.rows.is_some() || b.twydo.is_some() {
-            y += board_view::GAP_PX;
+            y += board_view::gap_px(b);
         }
     }
     let rows = b.rows.iter().flat_map(|s| s.rows.iter());
@@ -582,7 +582,7 @@ fn board_last_row_is_drawn() {
     let b = board(&worst);
     assert!(b.twydo.is_some());
     // The Twydo row is last, without a divider.
-    assert_eq!(height(b), 20 + 92 + 12 + 20 + 6 * 33 + 33 - 1);
+    assert_eq!(height(b), 20 + 92 + 18 + 20 + 6 * 33 + 33 - 1);
     last_row_is_drawn(&worst);
 }
 

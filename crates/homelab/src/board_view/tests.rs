@@ -201,7 +201,7 @@ fn calm_board() {
     );
     assert_eq!(b.twydo, None);
     // The last row has no divider.
-    assert_eq!(height(&b), 341);
+    assert_eq!(height(&b), 347);
 }
 
 #[test]
@@ -212,7 +212,8 @@ fn nothing_configured_is_empty() {
         Board {
             network: None,
             rows: None,
-            twydo: None
+            twydo: None,
+            tight: false
         }
     );
     assert_eq!(height(&b), 0);
@@ -1019,7 +1020,7 @@ fn drop_order_stages() {
         b.twydo.as_ref().unwrap().note.as_deref(),
         Some("Synchronizacja wstrzymana")
     );
-    assert_eq!(height(&b), 374);
+    assert_eq!(height(&b), 380);
 
     // Stage 2: a device strip goes next.
     let mut fx = calm();
@@ -1029,7 +1030,9 @@ fn drop_order_stages() {
     i.twydo_sync = Some("Sync stalled");
     let b = build_board(&i);
     assert_eq!(extras(&b), (false, false, vec![]));
-    assert_eq!(height(&b), 374);
+    // With the strip gone, the wider gap fits again.
+    assert!(!b.tight);
+    assert_eq!(height(&b), 380);
     // ... which fits on its own.
     let b = fx.board();
     assert_eq!(extras(&b), (true, false, vec![]));
@@ -1055,7 +1058,7 @@ fn drop_order_stages() {
         ["Miejsce", "Dyski", "Kontenery", "Kopie zapasowe", "DNS"]
     );
     assert!(b.twydo.is_some());
-    assert_eq!(height(&b), 381);
+    assert_eq!(height(&b), 387);
     assert!(height(&b) <= COLUMN_PX);
 }
 
@@ -1098,6 +1101,7 @@ fn strip_fits_beside_six_rows_and_one_second_line() {
     let b = fx.board();
     assert_eq!(labels(&b).len(), 6);
     assert_eq!(extras(&b), (true, false, vec!["Kontenery"]));
+    assert!(b.tight);
     assert_eq!(height(&b), 20 + 92 + 26 + 12 + 20 + 6 * 33 + 20 - 1);
     assert_eq!(height(&b), COLUMN_PX);
 }
