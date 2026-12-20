@@ -4,7 +4,7 @@ mod quantize;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use anyhow::Context;
@@ -17,6 +17,7 @@ use tracing::error;
 use crate::config::BitDepth;
 use crate::dashboard::{Active, Dashboard, View};
 pub use quantize::{encode_png, quantize};
+pub use takumi::prelude::{MeasuredNode, MeasuredTextRun};
 
 /// Largest PNG the device is expected to accept.
 pub const MAX_PNG_BYTES: usize = 90_000;
@@ -29,6 +30,40 @@ pub const LOW_BATTERY_TEMPLATE: &str = "low_battery.html";
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 480;
 const INTER: &[u8] = include_bytes!("../../../../assets/fonts/Inter.ttf");
+/// Monochrome Noto Emoji: registered after Inter, so font fallback draws the
+/// emoji Inter lacks as outlines that survive quantizing to 1 or 2 bits.
+const NOTO_EMOJI: &[u8] = include_bytes!("../../../../assets/fonts/NotoEmoji.ttf");
+
+/// Inter, then Noto Emoji for what Inter lacks: the fonts every page draws with.
+fn fonts() -> anyhow::Result<Fonts> {
+    let mut fonts = Fonts::default();
+    fonts
+        .register(FontResource::new(INTER))
+        .map_err(|e| anyhow::anyhow!("registering Inter: {e:?}"))?;
+    fonts
+        .register(FontResource::new(NOTO_EMOJI))
+        .map_err(|e| anyhow::anyhow!("registering Noto Emoji: {e:?}"))?;
+    Ok(fonts)
+}
+
+static MEASURE_FONTS: LazyLock<Fonts> =
+    LazyLock::new(|| fonts().expect("the embedded fonts register"));
+
+/// Lays `html` out as the renderer would, in an 800x480 viewport with the
+/// renderer's fonts, without drawing it: text widths and line positions as
+/// the screen will show them.
+pub fn measure(html: &str) -> anyhow::Result<MeasuredNode> {
+    let parsed = takumi::parse_html(html, FromHtmlOptions::default())
+        .map_err(|e| anyhow::anyhow!("parsing HTML: {e:?}"))?;
+    let sheet = StyleSheet::parse_loosy(&parsed.css.join("\n"));
+    let opts = RenderOptions::builder()
+        .viewport(Viewport::new((WIDTH, HEIGHT)))
+        .node(parsed.node)
+        .fonts(&MEASURE_FONTS)
+        .stylesheet(sheet.into())
+        .build();
+    takumi::measure(opts).map_err(|e| anyhow::anyhow!("measuring: {e:?}"))
+}
 
 /// Where templates come from.
 #[derive(Debug, Clone)]
@@ -188,14 +223,10 @@ impl Renderer {
                 })))
             }
         };
-        let mut fonts = Fonts::default();
-        fonts
-            .register(FontResource::new(INTER))
-            .map_err(|e| anyhow::anyhow!("registering Inter: {e:?}"))?;
         Ok(Renderer {
             templates,
             diag: diag_env(),
-            fonts,
+            fonts: fonts()?,
         })
     }
 
@@ -532,5 +563,34 @@ mod tests {
         let view = header_view(&header("Środa,", Some("4°"), None));
         let px = gray(&dir.render("alpha", &view, BitDepth::Two).unwrap());
         assert_eq!(inked(&px, 0..800, 0..60).len(), 800);
+    }
+
+    #[test]
+    fn emoji_draw_from_the_fallback_font() {
+        // Inter has none of these: without a fallback each draws the same
+        // missing-glyph box, so the renders would match.
+        let page = |text: &str| {
+            format!(
+                r#"<div style="width: 800px; height: 480px; background: white; color: black; font-family: Inter; font-size: 96px;"><p>{text}</p></div>"#
+            )
+        };
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let view = View {
+            template: "shared.html",
+            context: minijinja::Value::UNDEFINED,
+        };
+        let pngs: Vec<Vec<u8>> = ["🎉", "🧾", "☕"]
+            .into_iter()
+            .map(|e| {
+                let d: Arc<dyn Dashboard> = Arc::new(Shared(leak(page(e))));
+                Renderer::new(TemplateSource::Embedded, &Active::from([("alpha", d)]))
+                    .unwrap()
+                    .render("alpha", &view, BitDepth::Two)
+                    .unwrap()
+            })
+            .collect();
+        assert_ne!(pngs[0], pngs[1]);
+        assert_ne!(pngs[1], pngs[2]);
+        assert_ne!(pngs[0], pngs[2]);
     }
 }
