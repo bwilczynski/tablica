@@ -1,79 +1,79 @@
-//! Title measurement with Inter's advance widths, so the task column knows
-//! whether a title wraps to a second line.
+//! Title measurement through the renderer's own layout, so the task column
+//! knows whether a title wraps to a second line. The text is laid out with the
+//! renderer's fonts and shaping, emoji and their sequences included.
 
-use std::sync::LazyLock;
-
-use skrifa::instance::{LocationRef, Size};
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use tablica_core::render::{MeasuredNode, measure};
+use tracing::warn;
 
 /// Share of the line width kept free, so a title that nearly fills the line
 /// is treated as wrapping.
 pub(crate) const MARGIN: f32 = 0.04;
 
-static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
-    FontRef::new(include_bytes!("../../../assets/fonts/Inter.ttf")).expect("Inter.ttf parses")
-});
+/// What the template sets on every text this module measures: Inter, falling
+/// back to Noto Emoji, with tabular figures.
+const BASE: &str = "font-family: Inter; font-variant-numeric: tabular-nums;";
 
-/// Inter's tabular digits (`zero.tf` to `nine.tf`): the template sets
-/// `font-variant-numeric: tabular-nums`, so every digit is drawn this wide.
-static TABULAR_DIGITS: LazyLock<[Option<GlyphId>; 10]> = LazyLock::new(|| {
-    const NAMES: [&str; 10] = [
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-    ];
-    let names = FONT.glyph_names();
-    NAMES.map(|n| {
-        let tf = format!("{n}.tf");
-        names
-            .iter()
-            .find(|(_, name)| name.as_str() == tf)
-            .map(|(g, _)| g)
-    })
-});
-
-/// Sum of Inter advance widths at `font_px` and the given `wght`, digits as
-/// tabular figures. The optical size follows the font size, as the renderer
-/// sets it: Inter's `opsz` axis (14 to 32) draws larger text tighter.
+/// Width of `s` on one line at `font_px` and the given `wght`, as the
+/// renderer draws it. `0` if it cannot be laid out.
 pub(crate) fn text_width(s: &str, font_px: f32, weight: f32) -> f32 {
-    let font = &*FONT;
-    let location = font
-        .axes()
-        .location([("wght", weight), ("opsz", font_px.clamp(14.0, 32.0))]);
-    let metrics = font.glyph_metrics(Size::new(font_px), LocationRef::from(&location));
-    let charmap = font.charmap();
-    let fallback = charmap.map('0');
-    let digits = &*TABULAR_DIGITS;
-    s.chars()
-        .map(|c| {
-            c.to_digit(10)
-                .and_then(|d| digits[d as usize])
-                .or_else(|| charmap.map(c))
-                .or(fallback)
-                .and_then(|g| metrics.advance_width(g))
-                .unwrap_or(0.0)
-        })
-        .sum()
-}
-
-/// Lines a title needs at weight 400: `1` or `2`. Greedy wrap on ASCII spaces;
-/// a word wider than the line counts as a wrap, since the template breaks it.
-pub(crate) fn lines(s: &str, font_px: f32, width: f32) -> u8 {
-    let avail = width * (1.0 - MARGIN);
-    let space = text_width(" ", font_px, 400.0);
-    let mut used = 0.0;
-    for word in s.split(' ').filter(|w| !w.is_empty()) {
-        let w = text_width(word, font_px, 400.0);
-        if w > avail {
-            return 2;
-        }
-        if used == 0.0 {
-            used = w;
-        } else if used + space + w <= avail {
-            used += space + w;
-        } else {
-            return 2;
+    let html = format!(
+        r#"<div style="{BASE} font-size: {font_px}px; font-weight: {weight}; white-space: pre;">{}</div>"#,
+        escape(s)
+    );
+    match measure(&html) {
+        Ok(node) => runs(&node).map(|(_, w)| w).sum(),
+        Err(e) => {
+            warn!(error = %e, "measuring text width");
+            0.0
         }
     }
-    1
+}
+
+/// Lines a title needs at weight 400: `1` or `2`. The renderer wraps it in
+/// `width` less the margin, breaking a word too long for the line as the
+/// template does (`overflow-wrap: anywhere`). `2` if it cannot be laid out.
+pub(crate) fn lines(s: &str, font_px: f32, width: f32) -> u8 {
+    let avail = width * (1.0 - MARGIN);
+    let html = format!(
+        r#"<div style="{BASE} width: {avail}px; font-size: {font_px}px; font-weight: 400; white-space: normal; overflow-wrap: anywhere;">{}</div>"#,
+        escape(s)
+    );
+    match measure(&html) {
+        Ok(node) => {
+            let mut tops: Vec<f32> = runs(&node).map(|(y, _)| y).collect();
+            tops.sort_by(f32::total_cmp);
+            tops.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+            if tops.len() > 1 { 2 } else { 1 }
+        }
+        Err(e) => {
+            warn!(error = %e, "measuring title lines");
+            2
+        }
+    }
+}
+
+/// Every text run under `node`: its top and its width.
+fn runs(node: &MeasuredNode) -> Box<dyn Iterator<Item = (f32, f32)> + '_> {
+    Box::new(
+        node.runs
+            .iter()
+            .map(|r| (r.y, r.width))
+            .chain(node.children.iter().flat_map(runs)),
+    )
+}
+
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -116,7 +116,46 @@ mod tests {
 
     #[test]
     fn bold_measures_wider() {
-        assert!(text_width("18:00", 21.0, 600.0) > text_width("18:00", 21.0, 400.0));
+        assert!(text_width("Zamówić kawę", 21.0, 600.0) > text_width("Zamówić kawę", 21.0, 400.0));
+    }
+
+    #[test]
+    fn emoji_measure_wider_than_a_digit() {
+        // Inter has no 🎉: it takes Noto Emoji's advance, wider than a digit.
+        let party = text_width("🎉", 21.0, 400.0);
+        assert!(party > text_width("0", 21.0, 400.0) * 1.5, "{party}");
+        assert!(party < 21.0 * 1.5, "{party}");
+    }
+
+    #[test]
+    fn sequences_the_renderer_does_not_join_measure_as_drawn() {
+        // ❤️ comes from Inter, so the renderer cannot join it with 🔥 into
+        // Noto Emoji's one glyph: the fire is drawn too.
+        let heart = text_width("❤️", 21.0, 400.0);
+        let both = text_width("❤️\u{200D}🔥", 21.0, 400.0);
+        assert!(both > heart * 1.4, "{both} vs {heart}");
+    }
+
+    #[test]
+    fn markup_characters_measure_as_text() {
+        assert!(text_width("a <b> & c", 21.0, 400.0) > text_width("a b c", 21.0, 400.0));
+    }
+
+    #[test]
+    fn emoji_sequences_measure_as_one_emoji() {
+        let one = text_width("👍", 21.0, 400.0);
+        for seq in ["👍🏽", "👨‍👩‍👧", "🇵🇱", "🏳️‍🌈"] {
+            let w = text_width(seq, 21.0, 400.0);
+            assert!((w - one).abs() < one * 0.5, "{seq}: {w} vs {one}");
+        }
+    }
+
+    #[test]
+    fn emoji_push_a_title_onto_two_lines() {
+        let s = "Zgłoszenie do księgowej";
+        let w = text_width(s, 21.0, 400.0) / (1.0 - MARGIN) + 1.0;
+        assert_eq!(lines(s, 21.0, w), 1);
+        assert_eq!(lines(&format!("{s} 🎉🎉"), 21.0, w), 2);
     }
 
     #[test]

@@ -35,3 +35,9 @@ SOFTWARE.
 `assets/fonts/Inter.ttf` is the Inter typeface by The Inter Project Authors,
 licensed under the SIL Open Font License 1.1. The full license is in
 `assets/fonts/OFL.txt`.
+
+## Noto Emoji
+
+`assets/fonts/NotoEmoji.ttf` is the monochrome Noto Emoji typeface by Google
+LLC, licensed under the SIL Open Font License 1.1. The full license is in
+`assets/fonts/NotoEmoji-OFL.txt`.
