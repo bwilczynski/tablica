@@ -412,6 +412,25 @@ mod tests {
         assert!(backups.problems[0].starts_with("checking:"), "{backups:?}");
     }
 
+    /// A restore-only task (its destination corrupted) takes no more
+    /// backups: an error with DSM's reason, though its last run succeeded.
+    #[test]
+    fn restore_only_backup_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut api = FixtureApi::load(&fixtures_dir("synology")).unwrap();
+        api.backup_tasks.as_mut().unwrap().task_list[0].state = "restore_only".into();
+        let st = api.backup_statuses.get_mut(&3).unwrap();
+        st.last_bkp_result = "done".into();
+        st.last_bkp_error = "SYNO.SDS.Backup.Application:error:status_target_broken".into();
+        let s = map_status(&status_of(&status_service(api, dir.path()))).unwrap();
+        let backups = s.backups.expect("backups row");
+        assert_eq!(backups.level, Level::Error);
+        assert_eq!(
+            backups.problems,
+            ["error: Backup to LOCAL (destination corrupted)"]
+        );
+    }
+
     /// Source labels read on the first poll are reused from the cache dir
     /// when the container read fails on the next.
     #[test]

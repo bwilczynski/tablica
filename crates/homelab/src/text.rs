@@ -388,7 +388,10 @@ pub(crate) mod pl {
                     "cannot read releases" => "nie można odczytać wydań",
                     _ => state,
                 };
-                return named(label, names);
+                // A task's reason follows its name in brackets.
+                let names =
+                    names.replace("(destination corrupted)", "(uszkodzone miejsce docelowe)");
+                return named(label, &names);
             }
         } else if area == STORAGE || area == DISKS {
             if let Some((id, usage)) = problem.split_once("% used (")
@@ -483,6 +486,16 @@ mod pl_tests {
             (pl::DISKS, "sda failing", "sda: usterka"),
             (pl::DISKS, "sda 60°C", "sda 60°C"),
             (pl::CONTAINERS, "paused: stopped", "wstrzymane: stopped"),
+            (
+                pl::BACKUPS,
+                "error: Backup to LOCAL (destination corrupted)",
+                "błąd: Backup to LOCAL (uszkodzone miejsce docelowe)",
+            ),
+            (
+                pl::BACKUPS,
+                "error: Backup to LOCAL (some new error), Backup to REMOTE",
+                "błąd: Backup to LOCAL (some new error), Backup to REMOTE",
+            ),
             (pl::UPDATES, "app v1 → v2", "app v1 → v2"),
         ] {
             assert_eq!(pl::nas_problem(area, source), expected);
