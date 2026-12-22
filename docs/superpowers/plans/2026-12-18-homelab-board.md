@@ -1,5 +1,8 @@
 # Homelab Status Board Implementation Plan
 
+> Superseded: the board this plan built was replaced by the calm board
+> (`specs/2026-12-22-homelab-calm-board-design.md`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the homelab right pane (forecast + calm rows / problem cards) with one English status board: three network tiles and NAS rows, problems shown in place.

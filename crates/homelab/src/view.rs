@@ -7,7 +7,8 @@ use tablica_core::cache::Stamped;
 use tablica_core::header::Header;
 use tablica_weather::Weather;
 
-use crate::board_view::{Board, HealthInputs, SourceInput, build_board};
+use crate::board_view::calm::{self, Board};
+use crate::board_view::{HealthInputs, SourceInput};
 use crate::config::HomelabConfig;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::SynologySnapshot;
@@ -86,7 +87,7 @@ pub fn build(
         }),
         // Without a right column, the tasks take the full width.
         tasks: twydo.map(|t| build_tasks(t, now, !any_right)),
-        right: any_right.then(|| build_board(&health)),
+        right: any_right.then(|| calm::build(&health)),
     }
 }
 
@@ -174,11 +175,9 @@ mod tests {
         assert_eq!(v.placeholder, None);
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
-        assert!(right.network.is_some());
-        let rows = right.rows.unwrap();
-        assert_eq!(rows.label, "NAS");
-        assert_eq!(rows.rows.len(), 6);
-        assert_eq!(right.twydo, None);
+        assert_eq!(right.figures.len(), 3);
+        assert_eq!(right.nas.unwrap().label, "NAS");
+        assert_eq!(right.check, None);
     }
 
     #[test]
@@ -194,18 +193,14 @@ mod tests {
             ..empty_config()
         };
         let right = build(now(), Some(&cfg), c.inputs()).right.unwrap();
-        assert_eq!(right.network, None);
-        let rows = right.rows.unwrap();
-        let labels: Vec<&str> = rows.rows.iter().map(|r| r.label.as_str()).collect();
+        assert!(right.figures.is_empty());
+        assert!(right.nas.is_some());
         assert_eq!(
-            labels,
-            [
-                "Miejsce",
-                "Dyski",
-                "Kontenery",
-                "Kopie zapasowe",
-                "Aktualizacje"
-            ]
+            right.footer,
+            calm::Footer::AllOk {
+                title: "Wszystko działa",
+                checked: "dyski · kontenery · kopie · aktualizacje".into(),
+            }
         );
     }
 
@@ -232,11 +227,14 @@ mod tests {
         let v = build(now(), Some(&cfg), c.inputs());
         assert_eq!(v.tasks, Some(build_tasks(Some(&c.twydo), now(), false)));
         let right = v.right.unwrap();
-        assert_eq!((right.network.as_ref(), right.rows.as_ref()), (None, None));
-        let row = right.twydo.unwrap();
-        assert_eq!(row.label, "Synchr. Twydo");
-        assert_eq!(row.note.as_deref(), Some("Synchronizacja wstrzymana"));
-        assert_eq!(row.line2, None);
+        assert!(right.figures.is_empty() && right.nas.is_none());
+        let items = right.check.unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (items[0].label.as_str(), items[0].value.as_str()),
+            ("Synchr. Twydo", "Synchronizacja wstrzymana")
+        );
+        assert_eq!(right.footer, calm::Footer::Empty);
     }
 
     #[test]
@@ -256,11 +254,13 @@ mod tests {
         let c = Caches::new();
         let v = build(now(), Some(&sample_config()), c.inputs());
         let j = serde_json::to_value(&v).unwrap();
-        assert_eq!(j["right"]["network"]["tiles"][0]["top"], "13 ms");
-        assert_eq!(j["right"]["network"]["tiles"][0]["look"], "ok");
+        assert_eq!(j["right"]["figures"][0]["unit"], "ms");
+        assert_eq!(j["right"]["figures"][0]["look"], "ok");
         assert_eq!(j["header"]["weather"]["icon"], "cloudy");
-        assert_eq!(j["right"]["rows"]["label"], "NAS");
-        assert_eq!(j["right"]["rows"]["rows"][0]["bar_pct"], 73);
+        assert_eq!(j["right"]["nas"]["label"], "NAS");
+        assert_eq!(j["right"]["nas"]["bar_pct"], 73);
+        assert_eq!(j["right"]["footer"]["kind"], "all_ok");
+        assert!(j["right"].get("ok_areas").is_none());
         assert_eq!(j["tasks"]["sections"][0]["overdue"], true);
         assert_eq!(j["tasks"]["sections"][0]["count"], "1");
         assert_eq!(j["header"]["weekday"], "Niedziela,");

@@ -33,63 +33,59 @@
   .mug svg { width: 80px; height: 80px; }
   .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
-  /* Right column: the status board. Mirrored by the constants at
-     the top of src/board_view.rs; keep them equal: section label 20
-     (LABEL_PX), gap between network and rows 18 (GAP_PX), 12 when
-     the board is full (TIGHT_GAP_PX), tiles 92 with
-     their 8px margin (TILES_PX), strip 26 with its 6px margin (STRIP_PX),
-     row 33 (ROW_PX; the last 32), a row's second line +20 (LINE2_PX). Content 312px
-     wide: three 100px tiles, 6px apart. */
+  /* Right column: the calm status board. Mirrored by the constants at the
+     top of src/board_view/calm.rs; keep them equal: figures 62 with their
+     8px margin (FIGURES_PX), the NAS row 36 (NAS_ROW_PX) 12 under them
+     (NAS_GAP_PX), the list's head 38: 14 above, the 20px label, 4 under it
+     (LIST_HEAD_PX), items 36 (ITEM_PX), "+N więcej" 24 (MORE_PX), the ok
+     line 24 (OK_LINE_PX). Content 312px wide; three figures 8px apart, an
+     error figure growing 1.5. */
   .R { flex: 1; min-width: 0; padding: 12px 18px; display: flex; flex-direction: column; overflow: hidden; }
   .L + .R { border-left: 2px solid #aaa; }
   .R .lbl { height: 20px; gap: 8px; }
-  .R .lbl .up { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #555; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .R .lbl .nt { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .R .lbl .up.tp { flex-shrink: 0; }
-  .R .lbl .up.hot { background: #000; color: #fff; font-weight: 700; line-height: 14px; padding: 0 5px; border-radius: 4px; flex-shrink: 0; }
-  .net + .sec { margin-top: 18px; }
-  .net + .sec.tight { margin-top: 12px; }
-  .tiles { display: flex; gap: 6px; height: 84px; margin-top: 8px; flex-shrink: 0; }
-  .tile { flex: 1; min-width: 0; height: 84px; border: 1px solid #555; border-radius: 8px; padding: 6px 7px; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; }
-  .tile .h { display: flex; align-items: center; gap: 5px; height: 22px; font-size: 13px; font-weight: 700; }
-  .tile .ic { width: 22px; height: 22px; flex-shrink: 0; display: flex; }
-  .tile .ic svg { width: 22px; height: 22px; }
-  .tile .tt, .tile .big, .tile .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  /* Tight enough for "99,98%" in a tile's 84px. */
-  .tile .big { height: 30px; padding-top: 2px; font-size: 22px; font-weight: 800; line-height: 28px; letter-spacing: -0.02em; }
-  .tile .big .u { font-size: 13px; font-weight: 600; }
-  .tile .m { height: 16px; font-size: 13px; font-weight: 500; line-height: 16px; color: #555; }
-  .tile.info .m, .tile.warn .m { color: #000; font-weight: 700; }
-  .tile.warn { border: 2px dashed #000; padding: 5px 6px; }
-  .tile.error { border-color: #000; background: #000; color: #fff; }
-  .tile.error .m { color: #fff; font-weight: 600; }
-  .tile.nodata { border-color: #555; background: #555; color: #fff; }
-  .tile.nodata .m { color: #fff; font-weight: 600; }
-  .strip { display: flex; align-items: center; height: 20px; margin-top: 6px; padding: 0 7px; border: 1px solid #555; border-radius: 5px; font-size: 13px; font-weight: 700; flex-shrink: 0; white-space: nowrap; }
-  .strip.warn { border: 2px dashed #000; padding: 0 6px; }
-  .strip.error { border-color: #000; background: #000; color: #fff; }
-  .strip .st { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
-  /* A row is 33px; with a second line, 53. The value is fitted last: label
-     and bar keep their width, and .v cuts what is left. */
-  .row { display: flex; flex-direction: column; height: 33px; font-size: 18px; white-space: nowrap; border-bottom: 1px solid #aaa; flex-shrink: 0; }
-  .row.r2 { height: 53px; }
-  .row .l1 { display: flex; align-items: center; gap: 10px; height: 32px; flex-shrink: 0; }
-  .row .lb { flex-shrink: 0; }
-  .row .v { margin-left: auto; font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .row .bar + .v { margin-left: 4px; }
-  .row .v .n { font-weight: 400; }
-  .row .l2 { height: 20px; padding-left: 20px; font-size: 14px; font-weight: 600; line-height: 16px; overflow: hidden; text-overflow: ellipsis; }
-  .row.nodata { color: #555; }
-  /* An error row: black, 8px wider on each side; its white bottom border
-     keeps two error rows apart. */
-  .row.error { background: #000; color: #fff; border-radius: 6px; margin: 0 -8px; padding: 0 8px; border-bottom: 1px solid #fff; }
-  /* The last row has no divider: 1px shorter (see height() in board_view.rs). */
-  .row:last-child { border-bottom: 0; height: 32px; }
-  .row.r2:last-child { height: 52px; }
+  .figs { display: flex; gap: 8px; height: 54px; margin-top: 8px; flex-shrink: 0; }
+  .fig { flex: 1 1 0; min-width: 0; height: 54px; display: flex; flex-direction: column; align-items: center; white-space: nowrap; }
+  .fig.error { flex-grow: 1.5; background: #000; color: #fff; border-radius: 8px; padding: 0 8px; }
+  .fig .f1 { display: flex; align-items: center; gap: 6px; height: 36px; max-width: 100%; }
+  .fig .ic { width: 26px; height: 26px; flex-shrink: 0; display: flex; }
+  .fig .ic svg { width: 26px; height: 26px; }
+  .fig .big { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 30px; font-weight: 800; line-height: 36px; letter-spacing: -0.02em; }
+  .fig.error .big { font-size: 22px; }
+  .fig .big .u { font-size: 14px; font-weight: 600; letter-spacing: 0; }
+  .fig .fl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; height: 18px; font-size: 14px; font-weight: 600; line-height: 18px; color: #555; }
+  .fig.info .fl, .fig.warn .fl { color: #000; font-weight: 700; }
+  .fig.error .fl { color: #fff; }
+  .fig.nodata { color: #555; }
+  .nasr, .ci { display: flex; align-items: center; gap: 8px; height: 36px; font-size: 18px; white-space: nowrap; flex-shrink: 0; }
+  .figs + .nasr { margin-top: 12px; }
+  .nasr .lb { font-weight: 700; flex-shrink: 0; }
+  .nasr .v { margin-left: auto; font-weight: 800; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .nasr .bar + .v { margin-left: 4px; }
+  .nasr.nodata { color: #555; }
+  .mk { width: 18px; flex-shrink: 0; font-weight: 800; }
+  .chk { display: flex; flex-direction: column; margin-top: 14px; flex-shrink: 0; }
+  .chk .lbl { margin-bottom: 4px; }
+  /* A short label keeps its width and the value takes the rest; a long label
+     gives way past 55% of the row. */
+  .ci .lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 55%; }
+  .ci .v { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; font-weight: 800; }
+  .ci.warn .lb { font-weight: 700; }
+  .ci.nodata { color: #555; }
+  /* An error item or NAS row: black, 8px wider on each side; its white
+     bottom border keeps two error items apart. */
+  .ci.error, .nasr.error { background: #000; color: #fff; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 0 8px; border-bottom: 1px solid #fff; }
+  .chk .more { padding-left: 26px; }
+  /* One line of text, not a flex row: takumi cuts it with "…" only so. */
+  .okline { height: 24px; line-height: 24px; margin-top: auto; flex-shrink: 0; font-size: 16px; font-weight: 500; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .okline .ck { color: #000; font-weight: 800; }
+  .allok { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto 0; flex-shrink: 0; }
+  .allok svg { width: 56px; height: 56px; }
+  .allok .t { font-size: 26px; font-weight: 800; line-height: 32px; }
+  .allok .c { max-width: 312px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 500; line-height: 20px; color: #555; white-space: nowrap; }
   .bar { width: 90px; height: 14px; border: 2px solid #000; border-radius: 7px; margin-left: auto; padding: 2px; display: flex; flex-shrink: 0; }
   .bar .fill { height: 6px; border-radius: 3px; background: #000; }
-  .row.error .bar { border-color: #fff; }
-  .row.error .bar .fill { background: #fff; }
+  .nasr.error .bar { border-color: #fff; }
+  .nasr.error .bar .fill { background: #fff; }
 </style>
 {%- macro section(s) %}
   <div class="sec">
@@ -99,9 +95,6 @@
   {%- endfor %}
   {%- if s.more %}<div class="more">{{ s.more }}</div>{% endif %}
   </div>
-{%- endmacro %}
-{%- macro row(r) %}
-      <div class="row {{ r.look }}{% if r.line2 %} r2{% endif %}"><div class="l1"><div class="lb">{{ r.mark }} {{ r.label }}</div>{% if r.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ r.bar_pct }}%;"></div></div>{% endif %}<div class="v">{{ r.value }}{% if r.note %}<span class="n">{% if r.value %} · {% endif %}{{ r.note }}</span>{% endif %}</div></div>{% if r.line2 %}<div class="l2">{{ r.line2 }}</div>{% endif %}</div>
 {%- endmacro %}
 {%- if placeholder %}
 <div class="scr center"><div class="msg">{{ placeholder }}</div></div>
@@ -120,23 +113,27 @@
   {%- endif %}
   {%- if right %}
   <div class="R">
-    {%- if right.network %}{% set n = right.network %}
-    <div class="sec net">
-      <div class="lbl"><div>{{ n.label }}</div>{% if n.note %}<div class="up">{{ n.note }}</div>{% endif %}</div>
-      <div class="tiles">
-        {%- for t in n.tiles %}<div class="tile {{ t.look }}"><div class="h"><div class="ic">{% include "icons/" ~ t.icon ~ ".svg" %}</div><div class="tt">{{ t.top }}</div></div><div class="big">{{ t.big }}{% if t.unit %}<span class="u"> {{ t.unit }}</span>{% endif %}</div><div class="m">{{ t.foot }}</div></div>{% endfor %}
-      </div>
-      {%- if n.strip %}<div class="strip {{ n.strip.look }}"><div class="st">{{ n.strip.text }}</div></div>{% endif %}
+    {%- if right.figures %}
+    <div class="figs">
+      {%- for f in right.figures %}<div class="fig {{ f.look }}"><div class="f1"><div class="ic">{% include "icons/" ~ f.icon ~ ".svg" %}</div><div class="big">{{ f.big }}{% if f.unit %}<span class="u"> {{ f.unit }}</span>{% endif %}</div></div><div class="fl">{{ f.label }}</div></div>{% endfor %}
     </div>
     {%- endif %}
-    {%- if right.rows or right.twydo %}
-    <div class="sec{% if right.tight %} tight{% endif %}">
-      {%- if right.rows %}
-      {% set rs = right.rows %}<div class="lbl"><div>{{ rs.label }}</div>{% if rs.note or rs.temp %}<div class="nt">{% if rs.note %}<div class="up">{{ rs.note }}</div>{% endif %}{% if rs.note and rs.temp %}<div class="up">·</div>{% endif %}{% if rs.temp %}<div class="up tp{% if rs.hot %} hot{% endif %}">{{ rs.temp }}</div>{% endif %}</div>{% endif %}</div>
-      {%- for r in right.rows.rows %}{{ row(r) }}{% endfor %}
-      {%- endif %}
-      {%- if right.twydo %}{{ row(right.twydo) }}{% endif %}
+    {%- if right.nas %}{% set n = right.nas %}
+    <div class="nasr {{ n.look }}">{% if n.mark %}<div class="mk">{{ n.mark }}</div>{% endif %}<div class="lb">{{ n.label }}</div>{% if n.bar_pct is not none %}<div class="bar"><div class="fill" style="width: {{ n.bar_pct }}%;"></div></div>{% endif %}<div class="v">{{ n.value }}</div></div>
+    {%- endif %}
+    {%- if right.check %}{% set c = right.check %}
+    <div class="chk">
+      <div class="lbl"><div>{{ c.label }}</div><div class="n">{{ c.count }}</div></div>
+      {%- for i in c.items %}
+      <div class="ci {{ i.look }}"><div class="mk">{{ i.mark }}</div><div class="lb">{{ i.label }}</div><div class="v">{{ i.value }}</div></div>
+      {%- endfor %}
+      {%- if c.more %}<div class="more">{{ c.more }}</div>{% endif %}
     </div>
+    {%- endif %}
+    {%- if right.footer.kind == "all_ok" %}
+    <div class="allok">{% include "icons/check.svg" %}<div class="t">{{ right.footer.title }}</div>{% if right.footer.checked %}<div class="c">{{ right.footer.checked }}</div>{% endif %}</div>
+    {%- elif right.footer.kind == "ok_line" %}
+    <div class="okline"><span class="ck">✓</span> {{ right.footer.text }}</div>
     {%- endif %}
   </div>
   {%- endif %}

@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use chrono_tz::Europe::Warsaw;
 
-use crate::board_view::{self, Board, SourceInput, height};
+use crate::board_view::calm::{self, Board};
+use crate::board_view::{Look, SourceInput};
 use crate::dashboard::HomelabDashboard;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::test_support::{
     SampleState, calm_pihole, calm_synology, calm_unifi, sample_config, sample_now, sample_twydo,
-    sample_weather, seeded_homelab, task,
+    sample_weather, seeded_homelab, task, worst_health,
 };
 use crate::twydo::TaskKind;
 use crate::unifi::{Level, UnifiSnapshot};
@@ -112,17 +113,19 @@ fn html(view: &View) -> String {
 
 #[test]
 fn labels_and_counts_come_from_the_view() {
-    let calm = html(&state_view(SampleState::Calm));
+    let quiet = html(&state_view(SampleState::Calm));
     assert!(
-        calm.contains(r#"<div class="lbl"><div>Sieć</div><div class="up">5&#x2f;5 urządzeń · ⚠ 3 alarmy</div>"#),
-        "{calm}"
+        quiet.contains(r#"<div class="t">Wszystko działa</div>"#),
+        "{quiet}"
     );
+    assert!(quiet.contains(r#"<div>Zaległe</div><div class="n">1</div>"#));
+    assert!(!quiet.contains("Prognoza"), "{quiet}");
+    let busy = html(&as_view(&states_screen()));
     assert!(
-        calm.contains(r#"<div class="lbl"><div>NAS</div><div class="nt"><div class="up">od 34 dni</div><div class="up">·</div><div class="up tp">41°C</div></div>"#),
-        "{calm}"
+        busy.contains(r#"<div class="lbl"><div>Do sprawdzenia</div><div class="n">3</div></div>"#),
+        "{busy}"
     );
-    assert!(calm.contains(r#"<div>Zaległe</div><div class="n">1</div>"#));
-    assert!(!calm.contains("Prognoza"), "{calm}");
+    assert!(busy.contains(r#"<div class="lb">NAS</div>"#), "{busy}");
 }
 
 #[test]
@@ -132,8 +135,8 @@ fn placeholder_renders_800x480_2bit() {
 
 // ---- The status board. ----
 //
-// Bands come from the view model and the `*_PX` constants of `board_view`,
-// which the template mirrors.
+// Bands come from the view model and the `*_PX` constants of `calm`, which
+// the template mirrors.
 
 /// The right column's content edges in the split view: `.R` starts after the
 /// 450 px task column, has a 2 px rule and 18 px padding.
@@ -141,17 +144,11 @@ const R_LEFT: u32 = 470;
 const R_RIGHT: u32 = 782;
 /// The board's top: the shared header, then the 12px `.R` padding.
 const BOARD_TOP: u32 = tablica_core::header::HEADER_PX + 12;
-/// Three tiles, 100 px wide and 6 px apart, across the column.
-const TILE_W: u32 = 100;
-const TILE_GAP: u32 = 6;
-/// A tile under its section label and its 8px margin.
-const TILE_TOP: u32 = BOARD_TOP + board_view::LABEL_PX + 8;
-const TILE_H: u32 = 84;
-
-fn tile_xs(i: u32) -> Range<u32> {
-    let left = R_LEFT + i * (TILE_W + TILE_GAP);
-    left..left + TILE_W
-}
+/// The figures' row, under its 8px margin: the 36px number line and the label.
+const FIGS_TOP: u32 = BOARD_TOP + 8;
+const FIGS_BOTTOM: u32 = BOARD_TOP + calm::FIGURES_PX;
+/// The figures share the 312px less two 8px gaps; an error figure grows 1.5.
+const FIG_GAP: u32 = 8;
 
 /// The whole screen over the calm sample's Twydo and weather, with the
 /// health sources as given.
@@ -192,44 +189,65 @@ fn board(v: &HomelabView) -> &Board {
     v.right.as_ref().expect("a board")
 }
 
-/// Every row's band, top to bottom, the Twydo row last.
-fn row_bands(b: &Board) -> Vec<Range<u32>> {
-    let mut y = BOARD_TOP;
-    if let Some(n) = &b.network {
-        y += board_view::LABEL_PX + board_view::TILES_PX;
-        if n.strip.is_some() {
-            y += board_view::STRIP_PX;
-        }
-        if b.rows.is_some() || b.twydo.is_some() {
-            y += board_view::gap_px(b);
-        }
-    }
-    let rows = b.rows.iter().flat_map(|s| s.rows.iter());
-    let mut out = Vec::new();
-    if b.rows.is_some() {
-        y += board_view::LABEL_PX;
-    }
-    for r in rows.chain(b.twydo.iter()) {
-        let h = board_view::ROW_PX
-            + if r.line2.is_some() {
-                board_view::LINE2_PX
+/// Each figure's x range: equal shares of what is left after the gaps and
+/// an error figure's 8px padding each side, an error figure's 1.5 times larger.
+fn fig_xs(b: &Board) -> Vec<Range<u32>> {
+    let fig: Vec<(f32, f32)> = b
+        .figures
+        .iter()
+        .map(|f| {
+            if f.look == Look::Error {
+                (1.5, 16.0)
             } else {
-                0
-            };
-        out.push(y..y + h);
-        y += h;
-    }
-    // The last row has no divider.
-    if let Some(last) = out.last_mut() {
-        last.end -= 1;
-    }
-    out
+                (1.0, 0.0)
+            }
+        })
+        .collect();
+    let padding: f32 = fig.iter().map(|f| f.1).sum();
+    let free = (R_RIGHT - R_LEFT - FIG_GAP * (fig.len() as u32 - 1)) as f32 - padding;
+    let total: f32 = fig.iter().map(|f| f.0).sum();
+    let mut x = R_LEFT as f32;
+    fig.iter()
+        .map(|&(g, pad)| {
+            let w = free * g / total + pad;
+            let r = x.round() as u32..(x + w).round() as u32;
+            x += w + FIG_GAP as f32;
+            r
+        })
+        .collect()
 }
 
-/// The NAS label's band, above its 2px rule.
-fn nas_label_band(b: &Board) -> Range<u32> {
-    let first = row_bands(b)[0].start;
-    first - board_view::LABEL_PX..first - 6
+/// The NAS row's band.
+fn nas_band(b: &Board) -> Range<u32> {
+    let top = if b.figures.is_empty() {
+        BOARD_TOP
+    } else {
+        FIGS_BOTTOM + calm::NAS_GAP_PX
+    };
+    top..top + calm::NAS_ROW_PX
+}
+
+/// Every shown item's band, top to bottom, then the "+N więcej" row's.
+fn item_bands(b: &Board) -> (Vec<Range<u32>>, Option<Range<u32>>) {
+    let c = b.check.as_ref().expect("a list");
+    let mut top = BOARD_TOP;
+    if !b.figures.is_empty() {
+        top += calm::FIGURES_PX;
+    }
+    if b.nas.is_some() {
+        top = nas_band(b).end;
+    }
+    let mut y = top + calm::LIST_HEAD_PX;
+    let items = c
+        .items
+        .iter()
+        .map(|_| {
+            y += calm::ITEM_PX;
+            y - calm::ITEM_PX..y
+        })
+        .collect();
+    let more = c.more.as_ref().map(|_| y..y + calm::MORE_PX);
+    (items, more)
 }
 
 /// Horizontal runs of `grey` at least `min` px long in row `y`, within `xs`.
@@ -253,6 +271,13 @@ fn at(px: &[u8], x: u32, y: u32) -> u8 {
     px[(y * 800 + x) as usize]
 }
 
+/// The pixels of a box, row by row.
+fn area(px: &[u8], xs: Range<u32>, ys: Range<u32>) -> Vec<u8> {
+    ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+        .map(|(x, y)| at(px, x, y))
+        .collect()
+}
+
 /// The calm sample, as a view model.
 fn calm_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
@@ -269,8 +294,9 @@ fn calm_screen() -> HomelabView {
 fn board_calm_renders() {
     let v = calm_screen();
     let b = board(&v);
-    assert_eq!(b.network.as_ref().unwrap().tiles.len(), 3);
-    assert_eq!(b.rows.as_ref().unwrap().rows.len(), 6);
+    assert_eq!(b.figures.len(), 3);
+    assert!(b.check.is_none());
+    assert!(matches!(b.footer, calm::Footer::AllOk { .. }));
     let view = as_view(&v);
     let png = renderer(TemplateSource::Embedded)
         .render("homelab", &view, BitDepth::Two)
@@ -279,26 +305,24 @@ fn board_calm_renders() {
     let px = pixels(&view);
     // Quantised: the 2-bit panel draws only its four greys.
     assert!(px.iter().all(|p| [0, 85, 170, 255].contains(p)));
-    // Each tile's hairline: #555 on its left and right edges, halfway down,
-    // white just inside.
-    let mid = TILE_TOP + TILE_H / 2;
-    for i in 0..3 {
-        let xs = tile_xs(i);
-        assert_eq!(at(&px, xs.start, mid), 85, "tile {i} left edge");
-        assert_eq!(at(&px, xs.end - 1, mid), 85, "tile {i} right edge");
-        assert_eq!(at(&px, xs.start + 2, mid), 255, "tile {i} inside");
+    // Each figure draws inside its share, roughly centred in it.
+    for (i, xs) in fig_xs(b).into_iter().enumerate() {
+        let first = (xs.clone()).find(|&x| (FIGS_TOP..FIGS_BOTTOM).any(|y| at(&px, x, y) < 255));
+        let last = last_ink(&px, xs.clone(), FIGS_TOP..FIGS_BOTTOM, 255);
+        let (Some(first), Some(last)) = (first, last) else {
+            panic!("figure {i} not drawn in {xs:?}");
+        };
+        let (left, right) = (first - xs.start, xs.end - 1 - last);
+        assert!(
+            left.abs_diff(right) <= 12,
+            "figure {i}: margins {left} and {right}"
+        );
     }
-    // A NAS that does not warn: no black tag in its label.
-    let label = nas_label_band(b);
-    assert!(
-        label
-            .clone()
-            .all(|y| hruns(&px, y, R_LEFT..R_RIGHT, 0, 20).is_empty()),
-        "black run in the calm NAS label {label:?}"
-    );
-    // Nothing below the board, nothing right of the column.
-    let bottom = BOARD_TOP + height(b);
-    assert!(!ink(&px, R_LEFT..R_RIGHT, bottom + 1..480));
+    // The big ✓: ink around the middle of what is left under the NAS row.
+    let below = nas_band(b).end..BOARD_TOP + crate::tasks_view::COLUMN_PX;
+    let mid = (below.start + below.end) / 2;
+    assert!(ink(&px, R_LEFT + 120..R_RIGHT - 120, mid - 40..mid + 40));
+    // Nothing right of the column.
     assert!(!ink(
         &px,
         R_RIGHT + 1..800,
@@ -306,10 +330,38 @@ fn board_calm_renders() {
     ));
 }
 
-/// Tiles and strip in every look: WAN down (black), Wi-Fi unreadable (dark
-/// grey), wired failing (dashed), an offline device (black strip); a hot
-/// NAS, a disk error without details (a black row with no second line), and
-/// update counts that could not be read (a no-data row).
+#[test]
+fn calm_has_no_rules() {
+    let px = pixels(&as_view(&calm_screen()));
+    for y in BOARD_TOP..480 {
+        for grey in [0, 85, 170] {
+            let runs = hruns(&px, y, R_LEFT..R_RIGHT, grey, 200);
+            assert!(runs.is_empty(), "a rule at y={y}: {runs:?}");
+        }
+    }
+}
+
+#[test]
+fn nas_row_renders() {
+    let v = calm_screen();
+    let b = board(&v);
+    let nas = b.nas.as_ref().unwrap();
+    let pct = u32::from(nas.bar_pct.unwrap());
+    let px = pixels(&as_view(&v));
+    let band = nas_band(b);
+    let mid = (band.start + band.end) / 2;
+    // The fill: its share of the 82px inside the bar's border and padding.
+    let want = 82 * pct / 100;
+    let runs = hruns(&px, mid, R_LEFT..R_RIGHT, 0, 20);
+    assert!(
+        runs.iter().any(|r| (r.len() as u32).abs_diff(want) <= 3),
+        "fill of {want}px in {runs:?}"
+    );
+}
+
+/// The network in every look: WAN down (black, larger), Wi-Fi unreadable
+/// (grey), wired warning (bold label); a hot NAS, a disk error and update
+/// counts that could not be read.
 fn states_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
     let mut unifi = calm_unifi(now);
@@ -323,13 +375,11 @@ fn states_screen() -> HomelabView {
     unifi.data.wired.level = Level::Warn;
     unifi.data.devices.level = Level::Error;
     unifi.data.devices.offline = vec!["Garage AP".into()];
-    unifi.data.devices.online = Some(4);
     let mut synology = calm_synology(now);
     synology.data.system = Some(AreaState {
         level: Level::Warn,
         problems: vec![],
     });
-    synology.data.temperature_c = Some(58);
     synology.data.disks = Some(AreaState {
         level: Level::Error,
         problems: vec![],
@@ -342,7 +392,7 @@ fn states_screen() -> HomelabView {
     board_screen(&unifi, &synology, &calm_pihole(now), false, None)
 }
 
-/// Pi-hole not answering: a black DNS row with its second line.
+/// Pi-hole not answering: a black DNS item.
 fn dns_down_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
     board_screen(
@@ -355,158 +405,85 @@ fn dns_down_screen() -> HomelabView {
 }
 
 #[test]
-fn board_states_render() {
+fn figures_render() {
     let v = states_screen();
     let b = board(&v);
-    let net = b.network.as_ref().unwrap();
-    let looks: Vec<_> = net.tiles.iter().map(|t| t.look).collect();
-    use board_view::Look;
+    let looks: Vec<_> = b.figures.iter().map(|f| f.look).collect();
     assert_eq!(looks, [Look::Error, Look::Nodata, Look::Warn]);
-    assert_eq!(net.strip.as_ref().map(|s| s.look), Some(Look::Error));
-    let rows = b.rows.as_ref().unwrap();
-    assert!(rows.hot);
-    let labels: Vec<_> = rows
-        .rows
-        .iter()
-        .map(|r| (r.label.as_str(), r.look))
-        .collect();
+    let px = pixels(&as_view(&v));
+    let xs = fig_xs(b);
+    // WAN: a black block across its larger share, near its top edge.
+    let runs = hruns(&px, FIGS_TOP + 3, R_LEFT..R_RIGHT, 0, 60);
+    let wan = runs.first().expect("black WAN block");
+    assert!(wan.start <= xs[0].start + 6, "{wan:?} vs {:?}", xs[0]);
+    assert!(
+        (wan.len() as u32).abs_diff(xs[0].len() as u32) <= 8,
+        "{wan:?} vs {:?}",
+        xs[0]
+    );
+    // Wi-Fi: no data, grey and never black.
+    let wifi = area(&px, xs[1].clone(), FIGS_TOP..FIGS_BOTTOM);
+    assert!(
+        wifi.contains(&85) && !wifi.contains(&0),
+        "grey Wi-Fi figure"
+    );
+    // Wired: a bold black label.
+    let label = area(&px, xs[2].clone(), FIGS_BOTTOM - 18..FIGS_BOTTOM);
+    assert!(label.contains(&0), "black wired label");
+    // The hot NAS: a warn row with the temperature.
+    let nas = b.nas.as_ref().unwrap();
+    assert_eq!((nas.look, nas.mark), (Look::Warn, Some("⚠")));
+    assert!(nas.value.contains("°C"), "{}", nas.value);
+}
+
+#[test]
+fn items_render() {
+    let v = states_screen();
+    let b = board(&v);
+    let c = b.check.as_ref().unwrap();
+    let rows: Vec<_> = c.items.iter().map(|i| (i.label.as_str(), i.look)).collect();
     assert_eq!(
-        labels,
+        rows,
         [
-            ("Miejsce", Look::Ok),
+            ("Urządzenia", Look::Error),
             ("Dyski", Look::Error),
-            ("Kontenery", Look::Ok),
-            ("Kopie zapasowe", Look::Ok),
             ("Aktualizacje", Look::Nodata),
-            ("DNS", Look::Ok),
         ]
     );
     let px = pixels(&as_view(&v));
-    let mid = TILE_TOP + TILE_H / 2;
-    // WAN: a black tile, its padding black.
-    let wan = tile_xs(0);
-    assert!((wan.start + 2..wan.start + 6).all(|x| at(&px, x, mid) == 0));
-    // Wi-Fi: dark grey fill.
-    let wifi = tile_xs(1);
-    assert!((wifi.start + 2..wifi.start + 6).all(|x| at(&px, x, mid) == 85));
-    // Wired: a dashed frame, ink and white alternating along its top edge.
-    let lan = tile_xs(2);
-    let edge: Vec<bool> = (lan.start + 10..lan.end - 10)
-        .map(|x| at(&px, x, TILE_TOP) < 255 || at(&px, x, TILE_TOP + 1) < 255)
-        .collect();
-    let flips = edge.windows(2).filter(|w| w[0] != w[1]).count();
-    assert!(flips >= 8, "dashed top edge: {flips} flips in {edge:?}");
-    assert!(edge.iter().any(|&on| !on), "the dashed edge has gaps");
-    // The strip: black under the tiles, across the column.
-    // Above its text, clear of the rounded corners.
-    let strip_y = TILE_TOP + TILE_H + 6 + 2;
-    assert!(
-        !hruns(&px, strip_y, R_LEFT..R_RIGHT, 0, 280).is_empty(),
-        "black strip"
-    );
-    // The hot temperature, and only it: a black tag at the NAS label's right
-    // end, about as wide as "58°C" and its padding.
-    let label = nas_label_band(b);
-    let tag: Vec<Range<u32>> = label
-        .clone()
-        .flat_map(|y| hruns(&px, y, R_LEFT..R_RIGHT, 0, 20))
-        .collect();
-    assert!(!tag.is_empty(), "hot tag in {label:?}");
-    let widest = crate::measure::text_width("58°C", 12.0, 700.0).ceil() as u32 + 12;
-    for run in &tag {
-        assert!(run.end + 6 >= R_RIGHT, "tag {run:?} not at the right end");
+    let (bands, more) = item_bands(b);
+    assert!(more.is_none());
+    // Errors: black past the column's left edge by 8px.
+    for band in &bands[..2] {
+        let y = (band.start + band.end) / 2;
         assert!(
-            run.len() as u32 <= widest,
-            "tag {run:?} wider than {widest}"
+            (R_LEFT - 6..R_LEFT).all(|x| at(&px, x, y) == 0),
+            "error item at {y}"
         );
     }
-    let bands = row_bands(b);
-    // Disks: a black row, wider than the column by its 8px.
-    let disks = &bands[1];
-    let y = disks.start + disks.len() as u32 / 2;
-    assert!(
-        (R_LEFT - 6..R_LEFT + 6).all(|x| at(&px, x, y) == 0),
-        "disks row"
-    );
-    // Updates: no data, its text dark grey and never black.
-    let updates = &bands[4];
-    let text: Vec<u8> = (updates.start..updates.end - 1)
-        .flat_map(|y| (R_LEFT..R_RIGHT).map(move |x| (x, y)))
-        .map(|(x, y)| at(&px, x, y))
-        .collect();
-    assert!(text.contains(&85), "updates text drawn");
-    assert!(!text.contains(&0), "updates text is grey, not black");
+    // No data: grey text, never black.
+    let nodata = area(&px, R_LEFT..R_RIGHT, bands[2].clone());
+    assert!(nodata.contains(&85) && !nodata.contains(&0), "grey item");
 
     let v = dns_down_screen();
     let b = board(&v);
-    let dns = b.rows.as_ref().unwrap().rows.last().unwrap();
-    assert_eq!((dns.label.as_str(), dns.look), ("DNS", Look::Error));
-    assert_eq!(dns.line2.as_deref(), Some("Pi-hole nie odpowiada"));
-    let px = pixels(&as_view(&v));
-    let band = row_bands(b).last().unwrap().clone();
+    let dns = &b.check.as_ref().unwrap().items[0];
     assert_eq!(
-        band.len() as u32,
-        board_view::ROW_PX + board_view::LINE2_PX - 1
+        (dns.label.as_str(), dns.look, dns.value.as_str()),
+        ("DNS", Look::Error, "Pi-hole nie odpowiada")
     );
-    for y in [band.start + 4, band.end - 4] {
-        assert!(
-            (R_LEFT - 6..R_LEFT + 6).all(|x| at(&px, x, y) == 0),
-            "dns row at {y}"
-        );
-    }
-    // White text on it, on both lines.
-    for half in [band.start..band.start + 32, band.start + 32..band.end - 1] {
-        assert!(
-            half.clone()
-                .any(|y| (R_LEFT + 20..R_RIGHT - 8).any(|x| at(&px, x, y) == 255)),
-            "dns text in {half:?}"
-        );
-    }
+    let px = pixels(&as_view(&v));
+    let band = item_bands(b).0[0].clone();
+    let y = (band.start + band.end) / 2;
+    assert!((R_LEFT - 6..R_LEFT).all(|x| at(&px, x, y) == 0));
+    // White text on it.
+    assert!(area(&px, R_LEFT + 20..R_RIGHT - 8, band).contains(&255));
 }
 
-/// Every problem at once, Twydo sync included: the board drops second lines
-/// and the strip to fit.
+/// Every problem at once, Twydo sync included: the list ends in "+N więcej".
 fn worst_screen() -> HomelabView {
-    let now = sample_now(SampleState::Calm);
-    let long = "A very long problem description that will never fit in the column";
-    let mut unifi = calm_unifi(now);
-    for w in &mut unifi.data.wans {
-        w.idle = false;
-        w.connected = true;
-        w.level = Level::Error;
-        w.latency_ms = Some(1200);
-        w.availability = Some(71.4);
-        w.outages_24h = 14;
-    }
-    unifi.data.devices.level = Level::Error;
-    unifi.data.devices.offline = (0..9).map(|i| format!("Access Point Floor {i}")).collect();
-    unifi.data.wifi.level = Level::Warn;
-    unifi.data.wired.level = Level::Warn;
-    unifi.data.updates = Some(12);
-    unifi.data.alarms = Some(999);
-    let mut synology = calm_synology(now);
-    let bad = || {
-        Some(AreaState {
-            level: Level::Error,
-            problems: vec![long.into(), long.into()],
-        })
-    };
-    synology.data.system = bad();
-    synology.data.volumes = bad();
-    synology.data.disks = bad();
-    synology.data.containers = bad();
-    synology.data.backups = bad();
-    synology.data.updates = bad();
-    let mut pihole = calm_pihole(now);
-    pihole.data.blocking = false;
-    pihole.data.home_zone = Some(false);
-    board_screen(
-        &unifi,
-        &synology,
-        &pihole,
-        false,
-        Some("Sync stalled: remote calendar refused the change"),
-    )
+    let h = worst_health(sample_now(SampleState::Calm));
+    board_screen(&h.unifi, &h.synology, &h.pihole, false, h.sync)
 }
 
 /// Long titles everywhere, 12 tasks a day, 5 overdue, every area in trouble.
@@ -547,120 +524,139 @@ fn worst_case_view() -> View {
     as_view(&v)
 }
 
-/// Blanks the last row's label and checks the pixels change inside its band
-/// and nowhere below it: the row is drawn, and within the board's height.
-fn last_row_is_drawn(v: &HomelabView) {
+/// Blanks the last item's label and value and checks the pixels change
+/// inside its band and nowhere below the board: the item is drawn, and
+/// within the board's height.
+fn last_item_is_drawn(v: &HomelabView) {
     let b = board(v);
-    let bottom = BOARD_TOP + height(b);
+    let bottom = BOARD_TOP + calm::height(b);
     assert!(bottom <= 480 - 12, "board ends at {bottom}");
-    let band = row_bands(b).last().unwrap().clone();
-    assert_eq!(band.end, bottom);
+    let band = item_bands(b).0.last().unwrap().clone();
     let base = pixels(&as_view(v));
     let mut blank = v.clone();
-    let right = blank.right.as_mut().unwrap();
-    match (&mut right.twydo, &mut right.rows) {
-        (Some(t), _) => t.label = String::new(),
-        (None, Some(s)) => s.rows.last_mut().unwrap().label = String::new(),
-        (None, None) => unreachable!(),
-    }
+    let c = blank.right.as_mut().unwrap().check.as_mut().unwrap();
+    let last = c.items.last_mut().unwrap();
+    last.label = String::new();
+    last.value = String::new();
     let px = pixels(&as_view(&blank));
     let differs = |ys: Range<u32>| {
         ys.into_iter()
             .any(|y| (R_LEFT - 8..R_RIGHT + 8).any(|x| at(&base, x, y) != at(&px, x, y)))
     };
-    assert!(differs(band.clone()), "last row {band:?} not drawn");
+    assert!(differs(band.clone()), "last item {band:?} not drawn");
     assert!(!differs(bottom..480), "changes below {bottom}");
 }
 
 #[test]
-fn board_last_row_is_drawn() {
-    let calm = calm_screen();
-    assert!(board(&calm).twydo.is_none());
-    last_row_is_drawn(&calm);
-
-    let worst = worst_screen();
-    let b = board(&worst);
-    assert!(b.twydo.is_some());
-    // The Twydo row is last, without a divider.
-    assert_eq!(height(b), 20 + 92 + 18 + 20 + 6 * 33 + 33 - 1);
-    last_row_is_drawn(&worst);
+fn error_nas_row_keeps_its_gap() {
+    let v = worst_screen();
+    let b = board(&v);
+    assert_eq!(b.nas.as_ref().unwrap().look, Look::Error);
+    let px = pixels(&as_view(&v));
+    let band = nas_band(b);
+    for y in [band.start + 3, band.end - 3] {
+        assert!(
+            (R_LEFT - 6..R_LEFT).all(|x| at(&px, x, y) == 0),
+            "NAS row not black at {y}, band {band:?}"
+        );
+    }
+    assert!(
+        (R_LEFT - 6..R_LEFT).all(|x| at(&px, x, band.start - 4) == 255),
+        "NAS row starts above its band {band:?}"
+    );
 }
 
-/// Six rows, the strip and one second line: exactly the column's 387 px.
+/// The `…` at the end of a line: the last three ink clusters, a few px each.
+fn ends_in_ellipsis(px: &[u8], ys: Range<u32>, bg: u8, font: f32, weight: f32) -> bool {
+    let Some(end) = last_ink(px, R_LEFT..R_RIGHT, ys.clone(), bg) else {
+        return false;
+    };
+    let dots = crate::measure::text_width("…", font, weight).ceil() as u32 + 1;
+    let got = clusters(px, end, dots, ys, bg);
+    got.len() >= 3 && got[got.len() - 3..].iter().all(|&w| w <= 4)
+}
+
+#[test]
+fn short_label_leaves_its_value_whole() {
+    let v = dns_down_screen();
+    let b = board(&v);
+    let band = item_bands(b).0[0].clone();
+    let px = pixels(&as_view(&v));
+    assert!(
+        !ends_in_ellipsis(&px, band.start + 4..band.end - 4, 0, 18.0, 800.0),
+        "Pi-hole nie odpowiada was cut"
+    );
+}
+
+#[test]
+fn all_ok_names_every_area() {
+    let v = calm_screen();
+    let b = board(&v);
+    let below = nas_band(b).end..BOARD_TOP + crate::tasks_view::COLUMN_PX;
+    let px = pixels(&as_view(&v));
+    // The checked line: the lowest ink under the ✓ and its title.
+    let bottom = (below.clone())
+        .rev()
+        .find(|&y| (R_LEFT..R_RIGHT).any(|x| at(&px, x, y) < 255))
+        .unwrap();
+    assert!(
+        !ends_in_ellipsis(&px, bottom - 12..bottom + 1, 255, 13.0, 500.0),
+        "the checked areas were cut"
+    );
+}
+
+#[test]
+fn last_item_is_drawn_when_full() {
+    for v in [worst_screen(), full_budget_screen()] {
+        let b = board(&v);
+        let c = b.check.as_ref().unwrap();
+        assert!(c.more.is_some(), "{c:?}");
+        last_item_is_drawn(&v);
+        // The "+N więcej" row is drawn under it.
+        let more = item_bands(b).1.unwrap();
+        let px = pixels(&as_view(&v));
+        assert!(ink(&px, R_LEFT..R_RIGHT, more), "more row");
+    }
+}
+
+/// Seven problems, all warn: five items and "+2 więcej".
 fn full_budget_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
     let mut unifi = calm_unifi(now);
     unifi.data.devices.level = Level::Warn;
     unifi.data.devices.offline = vec!["Garden AP".into()];
     let mut synology = calm_synology(now);
-    synology.data.containers = Some(AreaState {
-        level: Level::Warn,
-        problems: vec!["stopped: app1".into()],
-    });
-    board_screen(&unifi, &synology, &calm_pihole(now), false, None)
+    let warn = || {
+        Some(AreaState {
+            level: Level::Warn,
+            problems: vec!["x".into()],
+        })
+    };
+    synology.data.disks = warn();
+    synology.data.containers = warn();
+    synology.data.backups = warn();
+    synology.data.updates = warn();
+    let mut pihole = calm_pihole(now);
+    pihole.data.blocking = false;
+    board_screen(&unifi, &synology, &pihole, false, Some("Sync failing"))
 }
 
-#[test]
-fn full_budget_board_draws_its_last_row() {
-    let v = full_budget_screen();
-    let b = board(&v);
-    assert!(b.network.as_ref().unwrap().strip.is_some());
-    let rows = &b.rows.as_ref().unwrap().rows;
-    assert_eq!(rows.len(), 6);
-    assert_eq!(rows.iter().filter(|r| r.line2.is_some()).count(), 1);
-    assert_eq!(height(b), crate::tasks_view::COLUMN_PX);
-    last_row_is_drawn(&v);
-}
-
-#[test]
-fn second_line_moved_onto_the_first_ends_in_ellipsis() {
-    let mut v = long_text_screen();
-    let r = &mut v.right.as_mut().unwrap().rows.as_mut().unwrap().rows[2];
-    r.note = r.line2.take();
-    let b = board(&v);
-    let band = row_bands(b)[2].clone();
-    let px = pixels(&as_view(&v));
-    let ys = band.start..band.start + 32;
-    let end = last_ink(&px, R_LEFT..R_RIGHT, ys.clone(), 255).expect("no text");
-    assert!(end + 12 >= R_RIGHT, "ends at {end}");
-    let dots = crate::measure::text_width("…", 14.0, 400.0).ceil() as u32 + 1;
-    let got = clusters(&px, end, dots, ys, 255);
-    let last3 = &got[got.len().saturating_sub(3)..];
-    assert_eq!(last3.len(), 3, "{got:?}");
-    assert!(last3.iter().all(|&w| w <= 4), "{got:?} is not an ellipsis");
-    assert!(
-        last_ink(&px, R_LEFT..R_RIGHT, band.start + 33..band.end, 255).is_none(),
-        "nothing below line 1"
-    );
-}
-
-/// A 200-character container name, an offline device with a long name and a
-/// long spare WAN name: each cut with `…` at its box's right edge.
+/// A long spare WAN name and a long Twydo headline: each cut with `…`.
 fn long_text_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
-    let name: String = "container-with-a-very-long-name-"
-        .chars()
-        .cycle()
-        .take(200)
-        .collect();
     let mut unifi = calm_unifi(now);
-    let [primary, spare] = &mut unifi.data.wans[..] else {
-        unreachable!()
-    };
-    primary.level = Level::Error;
-    primary.connected = false;
+    let spare = &mut unifi.data.wans[1];
     spare.idle = false;
     spare.connected = true;
-    spare.name = "Backup Internet over the neighbours' fibre line".into();
-    unifi.data.devices.level = Level::Warn;
-    unifi.data.devices.offline = vec!["Access point in the garden shed behind the garage".into()];
-    let mut synology = calm_synology(now);
-    synology.data.containers = Some(AreaState {
-        level: Level::Warn,
-        problems: vec![format!("stopped: {name}")],
-    });
-    synology.data.updates = None;
-    board_screen(&unifi, &synology, &calm_pihole(now), false, None)
+    spare.level = Level::Error;
+    spare.name = "Backup Internet over the neighbours' fibre line and then some more".into();
+    board_screen(
+        &unifi,
+        &calm_synology(now),
+        &calm_pihole(now),
+        false,
+        Some("Sync stalled because the remote calendar refused every change made today"),
+    )
 }
 
 /// The x of the rightmost pixel in the box that is not `bg`.
@@ -687,139 +683,50 @@ fn clusters(px: &[u8], end: u32, w: u32, ys: Range<u32>, bg: u8) -> Vec<u32> {
     out
 }
 
-/// One cut text: where it is drawn, in what, and how to put text there.
-struct Cut {
-    name: &'static str,
-    xs: Range<u32>,
-    ys: Range<u32>,
-    bg: u8,
-    font: f32,
-    weight: f32,
-    get: fn(&HomelabView) -> String,
-    set: fn(&mut HomelabView, String),
-}
-
 #[test]
 fn long_text_ends_in_ellipsis() {
     let v = long_text_screen();
     let b = board(&v);
-    let net = b.network.as_ref().unwrap();
-    assert!(net.strip.is_some());
     let html = html(&as_view(&v));
     for rule in [
-        ".tile .tt, .tile .big, .tile .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; }",
-        ".strip .st { min-width: 0; overflow: hidden; text-overflow: ellipsis;",
-        ".row .l2 {",
+        ".ci .lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 55%;",
+        ".ci .v { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;",
     ] {
         assert!(html.contains(rule), "{rule}");
     }
-    let l2_rule = &html[html.find(".row .l2 {").unwrap()..];
-    assert!(l2_rule[..l2_rule.find('}').unwrap()].contains("text-overflow: ellipsis"));
-
-    let wan = tile_xs(0);
-    let foot_top = TILE_TOP + 1 + 6 + 22 + 1 + 30 + 1;
-    let strip_top = TILE_TOP + TILE_H + 6;
-    let containers = row_bands(b)[2].clone();
-    let cuts = [
-        Cut {
-            name: "WAN foot",
-            xs: wan.start + 8..wan.end - 8,
-            ys: foot_top..foot_top + 16,
-            bg: 0,
-            font: 13.0,
-            weight: 600.0,
-            get: |v| board(v).network.as_ref().unwrap().tiles[0].foot.clone(),
-            set: |v, s| v.right.as_mut().unwrap().network.as_mut().unwrap().tiles[0].foot = s,
-        },
-        Cut {
-            name: "strip",
-            xs: R_LEFT + 8..R_RIGHT - 8,
-            ys: strip_top + 2..strip_top + 18,
-            bg: 255,
-            font: 13.0,
-            weight: 700.0,
-            get: |v| {
-                board(v)
-                    .network
-                    .as_ref()
-                    .unwrap()
-                    .strip
-                    .as_ref()
-                    .unwrap()
-                    .text
-                    .clone()
-            },
-            set: |v, s| {
-                v.right
-                    .as_mut()
-                    .unwrap()
-                    .network
-                    .as_mut()
-                    .unwrap()
-                    .strip
-                    .as_mut()
-                    .unwrap()
-                    .text = s
-            },
-        },
-        Cut {
-            name: "containers line 2",
-            xs: R_LEFT + 20..R_RIGHT,
-            ys: containers.start + 32..containers.end - 1,
-            bg: 255,
-            font: 14.0,
-            weight: 600.0,
-            get: |v| {
-                board(v).rows.as_ref().unwrap().rows[2]
-                    .line2
-                    .clone()
-                    .unwrap()
-            },
-            set: |v, s| v.right.as_mut().unwrap().rows.as_mut().unwrap().rows[2].line2 = Some(s),
-        },
-    ];
+    let c = b.check.as_ref().unwrap();
+    let labels: Vec<_> = c.items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(labels[1], "Synchr. Twydo", "{labels:?}");
     let px = pixels(&as_view(&v));
-    for c in cuts {
-        let long = (c.get)(&v);
-        let dots = crate::measure::text_width("…", c.font, c.weight).ceil() as u32 + 1;
-        let end = last_ink(&px, c.xs.clone(), c.ys.clone(), c.bg)
-            .unwrap_or_else(|| panic!("{}: no text", c.name));
-        // Cut at the box's edge, not short of it.
-        assert!(
-            end + 12 >= c.xs.end,
-            "{}: ends at {end}, box {:?}",
-            c.name,
-            c.xs
-        );
-        // By hand: the longest prefix that fits with "…", drawn without
-        // needing a cut.
-        let width = (c.xs.end - c.xs.start) as f32;
-        let mut prefix: String = long.clone();
-        while crate::measure::text_width(&format!("{prefix}…"), c.font, c.weight) > width - 2.0 {
-            prefix.pop();
-        }
-        let mut by_hand = v.clone();
-        (c.set)(&mut by_hand, format!("{}…", prefix.trim_end()));
-        let hand = pixels(&as_view(&by_hand));
-        let hand_end = last_ink(&hand, c.xs.clone(), c.ys.clone(), c.bg).unwrap();
-        // The last three ink clusters: the three dots, a few px each, as in
-        // the text cut by hand (a pixel either way for subpixel position).
-        let last3 = |v: Vec<u32>| v[v.len().saturating_sub(3)..].to_vec();
-        let got = last3(clusters(&px, end, dots, c.ys.clone(), c.bg));
-        let want = last3(clusters(&hand, hand_end, dots, c.ys.clone(), c.bg));
-        assert_eq!(got.len(), 3, "{}: {got:?}", c.name);
-        assert_eq!(want.len(), 3, "{}: by hand {want:?}", c.name);
-        assert!(
-            got.iter().all(|&w| w <= 4),
-            "{}: {got:?} is not an ellipsis",
-            c.name
-        );
-        assert!(
-            got.iter().zip(&want).all(|(g, w)| g.abs_diff(*w) <= 1),
-            "{}: rendered {got:?}, by hand {want:?}",
-            c.name
-        );
-    }
+    let (bands, _) = item_bands(b);
+    // The spare WAN: black, its text inside the column.
+    let spare = bands[0].clone();
+    let end = last_ink(&px, R_LEFT..R_RIGHT + 8, spare.start + 4..spare.end - 4, 0);
+    assert!(end.is_some_and(|e| e < R_RIGHT + 8), "{end:?}");
+    // Twydo's headline: cut at the column's edge with three dots.
+    let twydo = bands[1].clone();
+    let ys = twydo.start + 4..twydo.end - 4;
+    let end = last_ink(&px, R_LEFT..R_RIGHT, ys.clone(), 255).expect("no text");
+    assert!(end + 12 >= R_RIGHT, "ends at {end}");
+    let dots = crate::measure::text_width("…", 18.0, 800.0).ceil() as u32 + 1;
+    let got = clusters(&px, end, dots, ys, 255);
+    let last3 = &got[got.len().saturating_sub(3)..];
+    assert_eq!(last3.len(), 3, "{got:?}");
+    assert!(last3.iter().all(|&w| w <= 5), "{got:?} is not an ellipsis");
+    // The ok line, at the column's foot: cut with three dots too.
+    assert!(matches!(b.footer, calm::Footer::OkLine { .. }));
+    let foot = BOARD_TOP + crate::tasks_view::COLUMN_PX;
+    let ys = foot - calm::OK_LINE_PX..foot;
+    let end = last_ink(&px, R_LEFT..R_RIGHT, ys.clone(), 255).expect("no ok line");
+    assert!(end + 12 >= R_RIGHT, "ok line ends at {end}");
+    let dots = crate::measure::text_width("…", 16.0, 500.0).ceil() as u32 + 1;
+    let got = clusters(&px, end, dots, ys, 255);
+    let last3 = &got[got.len().saturating_sub(3)..];
+    assert_eq!(last3.len(), 3, "ok line: {got:?}");
+    assert!(
+        last3.iter().all(|&w| w <= 4),
+        "ok line: {got:?} is not an ellipsis"
+    );
 }
 
 /// Every source configured and calm, but nothing fetched yet.

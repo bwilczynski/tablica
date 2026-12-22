@@ -44,7 +44,8 @@ configured once.
   `--templates <dir>` to `tablica serve` to use your own templates; edits are picked up
   without a restart.
 - **Survives outages:** when a source is down, the screen keeps the last good data with
-  a "stan na …" (as of) note.
+  a "stan na …" (as of) note; the homelab status board lists the source as stale
+  instead.
 - **Battery-friendly:** refreshes every 15 minutes between wake and sleep times, wakes
   just after `switch_at` so the switch shows up on time, and sleeps through the night.
 - **Configured, not managed:** one config file, secrets kept in files, and no admin UI
@@ -127,7 +128,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 ### Homelab dashboard
 
 <p align="center">
-  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task; on the right a status board in Polish: three network tiles for WAN latency and availability, Wi-Fi access points and clients, switches and wired clients, then NAS rows for storage with a bar, disks, containers, backups, updates and DNS">
+  <img src="docs/images/homelab-calm.png" width="800" alt="Homelab dashboard when everything works: the date and weather in the header, tasks on the left in three sections, overdue, today with times and the coming days with jutro and pojutrze, a repeat icon on the monthly task; on the right a status board in Polish: three figures with icons for internet latency, Wi-Fi clients and wired clients, a NAS row with its storage bar, and a large check mark reading Wszystko działa over the areas it checked">
 </p>
 
 <p align="center"><em>The homelab dashboard when everything works (sample data).</em></p>
@@ -139,17 +140,17 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   repeating task shows a repeat icon. With nothing overdue and nothing due this week, a
   coffee mug.
 - **Weather:** current conditions in the header (Open-Meteo).
-- **Status board:** the right pane, in Polish. Network: one tile each for the WAN
-  (latency, availability, uptime), Wi-Fi (access points, clients) and the wired network
-  (switches, clients, firmware), from UniFi. NAS: rows for storage, disks, containers,
-  backups and updates from a Synology NAS, and a DNS row from Pi-hole. Everything comes
-  from `unifictl status` and `synoctl status`, with no other request to either.
-- **One layout:** a problem changes its own tile or row; nothing moves elsewhere. A
-  source that cannot be reached keeps its layout in grey with "brak danych", and "stan na …"
-  when older data exists.
+- **Status board:** the right pane, in Polish, built to read at a glance. Three figures
+  from UniFi: internet latency, Wi-Fi clients and wired clients, each with its icon. A
+  NAS row with the storage bar from a Synology NAS. Under them, "Do sprawdzenia" lists
+  only what needs attention, one line each, worst first: disks, containers, backups and
+  updates on the NAS, DNS from Pi-hole, Twydo sync, a failing spare WAN, and offline or
+  pending UniFi devices. With nothing to check, a large ✓ "Wszystko działa"; otherwise a
+  grey line names the areas that are fine. Everything comes from `unifictl status` and
+  `synoctl status`, with no other request to either.
 
 <p align="center">
-  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black WAN tile reading awaria, → Internet 2; a Wi-Fi tile with 2 weak clients; a dashed wired tile with a problem; the NAS temperature in a black tag; a containers row with the stopped ones named on a second line; and a black backups row reading nieudane: Cloud">
+  <img src="docs/images/homelab-problems.png" width="600" alt="Homelab dashboard with problems: a black internet figure reading awaria and the spare link it switched to; the Wi-Fi figure with its weak clients; the wired figure marked as a problem; a warning NAS row with its temperature; a Do sprawdzenia list with a black backups row and a containers warning; and a grey line naming the areas that still work">
 </p>
 
 <p align="center"><em>The same dashboard with problems (sample data).</em></p>
@@ -157,35 +158,35 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 What counts as a problem:
 
 - Levels come from the UniFi and Synology libraries; tablica adds no thresholds of its
-  own. A warning is a dashed tile or a `⚠` row; an error a black tile or row (`✗`). An
-  area rated info (past outages, weak Wi-Fi clients, containers behind on releases) keeps
-  its plain look with a note.
-- Names go on a row's second line (`zatrzymane: …`, `nieudane: …`); offline, pending or
-  upgrading UniFi devices and a failing spare WAN go on a strip under the tiles. When
-  everything does not fit, the strip goes first, then second lines from the bottom up;
-  a dropped second line's text moves onto its row's first line, cut short with `…`.
-  Rows never are dropped.
-- UniFi alarms and the device count are shown in the Network label; the NAS uptime and
-  temperature in the NAS label, as a black tag when the NAS warns.
+  own. A warning is a `⚠` row, or a figure with its reason in bold; an error a black row
+  (`✗`), or a black figure. An area rated info (past outages, weak Wi-Fi clients,
+  containers behind on releases) is not listed; a figure shows its reason under the
+  number.
+- Network problems show on their figure: a down internet link reads "awaria" with the
+  spare it switched to, or how long it has been down. A weak link is also listed, with
+  its availability. Storage problems and a hot NAS show on the NAS row.
+- When the list does not fit, the line naming the fine areas goes first, then items from
+  the bottom up, behind one "+N więcej" row. Long texts are cut short with `…`.
 - A WAN that has been down since the gateway booted (`idle`) is never a problem.
-- A source with no data at all is drawn grey with "no data", as the homelab itself may
-  be fine. Pi-hole is the exception: no answer is an error row ("Pi-hole not
-  answering").
+- A source with no fresh data is a grey "Do sprawdzenia" row, "brak danych", or "stan na
+  …" when older data exists, and its figures or NAS row show "–", as the homelab itself
+  may be fine. Pi-hole is the exception: no answer is an error row ("Pi-hole nie
+  odpowiada").
 - Pi-hole is checked with real DNS lookups sent straight to it, not its API. No answer
   for `example.com` is an error; blocking off (the `blocked_name` not coming back as
   `0.0.0.0`), or the `home_name` not resolving, is a warning.
 
 Configure it with the `[homelab.*]` sections in `config.sample.toml`. Any section can
 be left out and its part of the screen is not drawn; with no `[homelab]` at all, the
-dashboard shows a placeholder. The homelab snapshots are kept in memory, so a restart
-starts with an empty screen until the first polls land.
+dashboard shows a placeholder. The homelab snapshots are kept in memory, so after a
+restart each source shows "brak danych" until its first poll lands.
 
 Update tracking makes outbound requests to GitHub and Codeberg for the latest release of
 each container whose image is pinned to a version tag (not `latest` or a digest),
 cached for 6 hours. The repository comes from the container's
 `org.opencontainers.image.source` label, or from the image name for a `ghcr.io` image;
-a container with neither, or one not looked up yet, counts as unchecked
-(`Updates 3/5 · 2 unchecked`). An optional token lifts
+a container with neither, or one not looked up yet, counts as unchecked. An optional
+token lifts
 GitHub's rate limit: name a secret file with `github_token_secret` or an environment
 variable with `github_token_env` (a literal `github_token` in the config is refused).
 Those release lookups are cached in a small on-disk cache in `data_dir/homelab/synoctl`.

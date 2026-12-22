@@ -398,3 +398,53 @@ fn problem_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
     s.data.containers_running = Some((19, 21));
     s
 }
+
+/// The three health sources and Twydo's sync headline, for board tests.
+pub struct Health {
+    pub unifi: Stamped<UnifiSnapshot>,
+    pub synology: Stamped<SynologySnapshot>,
+    pub pihole: Stamped<PiholeSnapshot>,
+    pub sync: Option<&'static str>,
+}
+
+/// Every problem at once, Twydo sync included, with texts too long to fit.
+pub fn worst_health(now: DateTime<Tz>) -> Health {
+    let long = "A very long problem description that will never fit in the column";
+    let mut unifi = calm_unifi(now);
+    for w in &mut unifi.data.wans {
+        w.idle = false;
+        w.connected = true;
+        w.level = Level::Error;
+        w.latency_ms = Some(1200);
+        w.availability = Some(71.4);
+        w.outages_24h = 14;
+    }
+    unifi.data.devices.level = Level::Error;
+    unifi.data.devices.offline = (0..9).map(|i| format!("Access Point Floor {i}")).collect();
+    unifi.data.wifi.level = Level::Warn;
+    unifi.data.wired.level = Level::Warn;
+    unifi.data.updates = Some(12);
+    unifi.data.alarms = Some(999);
+    let mut synology = calm_synology(now);
+    let bad = || {
+        Some(AreaState {
+            level: Level::Error,
+            problems: vec![long.into(), long.into()],
+        })
+    };
+    synology.data.system = bad();
+    synology.data.volumes = bad();
+    synology.data.disks = bad();
+    synology.data.containers = bad();
+    synology.data.backups = bad();
+    synology.data.updates = bad();
+    let mut pihole = calm_pihole(now);
+    pihole.data.blocking = false;
+    pihole.data.home_zone = Some(false);
+    Health {
+        unifi,
+        synology,
+        pihole,
+        sync: Some("Sync stalled: remote calendar refused the change"),
+    }
+}

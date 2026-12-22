@@ -181,15 +181,13 @@ pub(crate) mod pl {
     pub const UPDATES: &str = "Aktualizacje";
     pub const DNS: &str = "DNS";
     pub const TWYDO_SYNC: &str = "Synchr. Twydo";
-    /// A no-data tile's line 1, in place of the numbers.
-    pub const WAN: &str = "WAN";
     pub const WIFI: &str = "Wi-Fi";
     pub const LAN: &str = "LAN";
     pub const OFFLINE: &str = "awaria";
     pub const NO_DATA: &str = "brak danych";
     pub const SIGNAL_OK: &str = "sygnał OK";
     pub const FIRMWARE_OK: &str = "FW OK";
-    /// The wired tile's line 3 when the firmware updates could not be read.
+    /// The wired network's firmware updates could not be read.
     pub const FIRMWARE_UNKNOWN: &str = "FW ?";
     pub const PROBLEM: &str = "problem";
     pub const PIHOLE_DOWN: &str = "Pi-hole nie odpowiada";
@@ -198,13 +196,43 @@ pub(crate) mod pl {
     pub const UNKNOWN: &str = "?";
     /// A big number that could not be read.
     pub const DASH: &str = "–";
-    /// Between the parts of a note or a strip.
+    /// Between the parts of a value or a caption.
     pub const SEP: &str = " · ";
-    /// Between an area's problem lines on a row's second line.
+    /// Between an area's problem lines.
     pub const PROBLEM_SEP: &str = "; ";
-    /// The strip's label for devices waiting to be adopted.
-    pub const PENDING: &str = "oczekują na adopcję";
-    pub const DISCONNECTED: &str = "brak łączności";
+    /// The calm board's list of what needs attention.
+    pub const TO_CHECK: &str = "Do sprawdzenia";
+    /// The calm board with nothing to check.
+    pub const ALL_OK: &str = "Wszystko działa";
+    /// The item for offline and pending UniFi devices.
+    pub const DEVICES: &str = "Urządzenia";
+    /// The WAN figure's label, and its item.
+    pub const INTERNET: &str = "internet";
+    pub const INTERNET_ITEM: &str = "Internet";
+    pub const MS: &str = "ms";
+
+    /// "Dyski, kontenery i DNS działają": the areas that are fine. The other
+    /// areas' names are plural; "DNS" alone takes the singular verb.
+    pub fn ok_line(names: &[&str]) -> String {
+        let verb = if names == [DNS] {
+            "działa"
+        } else {
+            "działają"
+        };
+        let list = match names {
+            [] => String::new(),
+            [one] => (*one).to_string(),
+            [init @ .., last] => format!("{} i {last}", init.join(", ")),
+        };
+        let mut chars = list.chars();
+        let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
+        format!("{}{} {verb}", first.unwrap_or_default(), chars.as_str())
+    }
+
+    /// "kontenery · DNS": what the all-ok board checked.
+    pub fn checked(names: &[&str]) -> String {
+        names.join(SEP)
+    }
 
     fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
         if n == 1 {
@@ -241,7 +269,7 @@ pub(crate) mod pl {
         }
     }
 
-    /// "99,98%"; a full "100%" without decimals, which would not fit a tile.
+    /// "99,98%"; a full "100%" without decimals.
     pub fn pct2(pct: f64) -> String {
         match format!("{pct:.2}") {
             s if s == "100.00" => "100%".to_string(),
@@ -252,11 +280,6 @@ pub(crate) mod pl {
     /// "73%"
     pub fn pct0(pct: f64) -> String {
         format!("{pct:.0}%")
-    }
-
-    /// "13 ms"
-    pub fn ms(n: i64) -> String {
-        format!("{n} ms")
     }
 
     /// "41°C"
@@ -287,16 +310,6 @@ pub(crate) mod pl {
     /// "1 akt. FW", "2 akt. FW"
     pub fn fw_updates(n: usize) -> String {
         format!("{n} akt. FW")
-    }
-
-    /// "5/5 urządzeń"
-    pub fn devices(online: usize, total: usize) -> String {
-        format!("{online}/{total} urządzeń")
-    }
-
-    /// "⚠ 1 alarm", "⚠ 3 alarmy"
-    pub fn alarms(n: usize) -> String {
-        format!("⚠ {}", counted(n, "alarm", "alarmy", "alarmów"))
     }
 
     /// "1 zadanie", "2 zadania"
@@ -338,34 +351,14 @@ pub(crate) mod pl {
         counted(n, "przerwa", "przerwy", "przerw")
     }
 
-    /// "Internet 2: awaria"
-    pub fn wan_offline(name: &str) -> String {
-        named(name, OFFLINE)
-    }
-
     /// "Internet 2: 2 przerwy"
     pub fn named(name: &str, what: &str) -> String {
         format!("{name}: {what}")
     }
 
-    /// "brak łączności: Garage AP, Attic SW"
-    pub fn listed(label: &str, names: &[&str]) -> String {
-        format!("{label}: {}", names.join(", "))
-    }
-
     /// "brak strefy lokalnej: nas.home.example"
     pub fn home_zone(name: &str) -> String {
         format!("brak strefy lokalnej: {name}")
-    }
-
-    /// UniFi uses these state names in both live and cached snapshots.
-    pub fn device_state(state: &str) -> &str {
-        match state {
-            "upgrading" => "aktualizacja",
-            "provisioning" => "konfiguracja",
-            "adopting" => "adopcja",
-            _ => state,
-        }
     }
 
     /// synoctl supplies English problem lines. Translate their known formats
@@ -471,6 +464,19 @@ mod pl_tests {
     use chrono_tz::Europe::Warsaw;
 
     #[test]
+    fn ok_line_joins_in_polish() {
+        assert_eq!(pl::ok_line(&["dyski"]), "Dyski działają");
+        // DNS alone is singular.
+        assert_eq!(pl::ok_line(&["DNS"]), "DNS działa");
+        assert_eq!(pl::ok_line(&["dyski", "DNS"]), "Dyski i DNS działają");
+        assert_eq!(
+            pl::ok_line(&["dyski", "kontenery", "DNS"]),
+            "Dyski, kontenery i DNS działają"
+        );
+        assert_eq!(pl::checked(&["kontenery", "DNS"]), "kontenery · DNS");
+    }
+
+    #[test]
     fn source_messages_preserve_identifiers() {
         for (area, source, expected) in [
             (
@@ -511,8 +517,6 @@ mod pl_tests {
             "Opróżniono \"Tasks\" na serwerze"
         );
         assert_eq!(pl::sync_headline("Unknown headline"), "Unknown headline");
-        assert_eq!(pl::device_state("provisioning"), "konfiguracja");
-        assert_eq!(pl::device_state("adopting"), "adopcja");
     }
 
     #[test]
@@ -532,7 +536,6 @@ mod pl_tests {
         assert_eq!(pl::since(14 * 60), "od 14 min");
         assert_eq!(pl::since(86_400), "od 1 dnia");
         assert_eq!(pl::pct2(99.98), "99,98%");
-        // "100.00%" does not fit a tile.
         assert_eq!(pl::pct2(100.0), "100%");
         assert_eq!(pl::pct2(99.999), "100%");
         assert_eq!(pl::pct0(73.0), "73%");
@@ -546,13 +549,9 @@ mod pl_tests {
         assert_eq!(pl::weak(2), "2 słabych");
         assert_eq!(pl::fw_updates(1), "1 akt. FW");
         assert_eq!(pl::fw_updates(2), "2 akt. FW");
-        assert_eq!(pl::devices(5, 5), "5/5 urządzeń");
-        assert_eq!(pl::alarms(1), "⚠ 1 alarm");
-        assert_eq!(pl::alarms(3), "⚠ 3 alarmy");
         assert_eq!(pl::tasks(1), "1 zadanie");
         assert_eq!(pl::tasks(2), "2 zadania");
         assert_eq!(pl::tasks(5), "5 zadań");
-        assert_eq!(pl::alarms(14), "⚠ 14 alarmów");
         assert_eq!(pl::behind(2), "2 do aktualizacji");
         let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
         let at = |d, h, m| Warsaw.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
