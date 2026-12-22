@@ -452,12 +452,8 @@ mod tests {
             .unwrap();
         assert_eq!(dzis.get_attr("title").unwrap().to_string(), "Dziś");
         let right = ctx.get_attr("right").unwrap();
-        let tiles = right
-            .get_attr("network")
-            .unwrap()
-            .get_attr("tiles")
-            .unwrap();
-        assert_eq!(tiles.len(), Some(3));
+        let figures = right.get_attr("figures").unwrap();
+        assert_eq!(figures.len(), Some(3));
     }
 
     #[tokio::test]

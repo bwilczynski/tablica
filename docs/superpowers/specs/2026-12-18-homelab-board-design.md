@@ -1,5 +1,8 @@
 # Homelab right pane: one status board
 
+> Superseded by `2026-12-22-homelab-calm-board-design.md`: the tiles, strip and NAS
+> rows described here were replaced by the calm board.
+
 Mockup: `2026-12-18-homelab-board-mockup.html` (v5; the chosen border is the dark gray
 hairline, `#555` 1px). It is a fragment for the brainstorm frame, so open it through the
 companion, or read it as markup.
