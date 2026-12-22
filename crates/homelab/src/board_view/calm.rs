@@ -31,6 +31,12 @@ pub(crate) const NAS_ROW_PX: u32 = 36;
 pub(crate) const LIST_HEAD_PX: u32 = 38;
 pub(crate) const ITEM_PX: u32 = 36;
 pub(crate) const MORE_PX: u32 = 24;
+/// The big ✓ with notes under it: the 44px tick, a 6px gap and the 32px title.
+pub(crate) const ALL_OK_PX: u32 = 82;
+/// Under that title: a 6px gap and the 20px line naming the fine areas.
+pub(crate) const ALL_OK_CHECKED_PX: u32 = 26;
+/// Above the notes: an 8px gap, the 1px rule and 4px under it.
+pub(crate) const NOTES_HEAD_PX: u32 = 13;
 /// One line of the ok line; a long one wraps to two.
 pub(crate) const OK_LINE_PX: u32 = 24;
 /// The column's content width beside the tasks, which the ok line wraps in.
@@ -48,6 +54,11 @@ pub struct Board {
     /// "Do sprawdzenia"; `None` when nothing needs attention.
     pub check: Option<CheckList>,
     pub footer: Footer,
+    /// Areas at info, under the big ✓; with anything to check they close the
+    /// list instead.
+    pub notes: Vec<Item>,
+    /// "+N więcej" under the notes, for those `fit` hid.
+    pub notes_more: Option<String>,
     /// The areas that are fine, by their short names; kept for `fit`.
     #[serde(skip)]
     pub ok_areas: Vec<&'static str>,
@@ -111,6 +122,11 @@ pub enum Footer {
 }
 
 impl Item {
+    /// A quiet row: an area at info, drawn grey with the info mark.
+    fn info(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Item::new(Look::Info, label, value)
+    }
+
     fn new(look: Look, label: impl Into<String>, value: impl Into<String>) -> Self {
         Item {
             look,
@@ -132,15 +148,16 @@ pub fn build(inputs: &HealthInputs, full: bool) -> Board {
 
 fn unfitted(inputs: &HealthInputs, width: f32) -> Board {
     let mut items = Vec::new();
+    let mut info = Vec::new();
     let mut ok_areas = Vec::new();
     let figures = inputs
         .unifi
         .as_ref()
-        .map_or_else(Vec::new, |u| network(u, inputs.now, &mut items));
+        .map_or_else(Vec::new, |u| network(u, inputs.now, &mut items, &mut info));
     let nas = inputs
         .synology
         .as_ref()
-        .map(|s| nas(s, inputs.now, &mut items, &mut ok_areas));
+        .map(|s| nas(s, inputs.now, &mut items, &mut info, &mut ok_areas));
     if let Some(p) = &inputs.pihole {
         dns(p, inputs.pihole_home, &mut items, &mut ok_areas);
     }
@@ -154,6 +171,13 @@ fn unfitted(inputs: &HealthInputs, width: f32) -> Board {
     // Stable: ties keep the order above.
     items.sort_by_key(|i| Reverse(i.look.rank()));
     let footer = footer(&figures, nas.as_ref(), &items, &ok_areas, width);
+    // Under the big ✓ the info stands apart; otherwise it closes the list.
+    let notes = if matches!(footer, Footer::AllOk { .. }) {
+        info
+    } else {
+        items.append(&mut info);
+        Vec::new()
+    };
     Board {
         figures,
         nas,
@@ -164,6 +188,8 @@ fn unfitted(inputs: &HealthInputs, width: f32) -> Board {
             more: None,
         }),
         footer,
+        notes,
+        notes_more: None,
         ok_areas,
     }
 }
@@ -216,23 +242,44 @@ pub(crate) fn height(b: &Board) -> u32 {
     let list = b.check.as_ref().map_or(0, |c| {
         LIST_HEAD_PX + ITEM_PX * c.items.len() as u32 + c.more.as_ref().map_or(0, |_| MORE_PX)
     });
-    let footer = match b.footer {
-        Footer::OkLine { two_lines, .. } => OK_LINE_PX * if two_lines { 2 } else { 1 },
+    let footer = match &b.footer {
+        Footer::OkLine { two_lines, .. } => OK_LINE_PX * if *two_lines { 2 } else { 1 },
+        // Alone, the big ✓ takes the space left; with notes it has its size.
+        Footer::AllOk { checked, .. } if has_notes(b) => {
+            ALL_OK_PX
+                + if checked.is_empty() {
+                    0
+                } else {
+                    ALL_OK_CHECKED_PX
+                }
+                + NOTES_HEAD_PX
+                + ITEM_PX * b.notes.len() as u32
+                + b.notes_more.as_ref().map_or(0, |_| MORE_PX)
+        }
         Footer::AllOk { .. } | Footer::Empty => 0,
     };
     figures + nas + list + footer
 }
 
+/// Whether the notes block is drawn: some notes, or only their "+N więcej".
+pub(crate) fn has_notes(b: &Board) -> bool {
+    !b.notes.is_empty() || b.notes_more.is_some()
+}
+
 /// Gives up, until the board fits `budget`: the ok line (whole, never cut
-/// short), then items from the
-/// last up, behind one "+N więcej" row. The big ✓ only comes with no items,
-/// so it always fits.
+/// short), then notes from the last up, then items from the last up (info
+/// first, as it closes the list), each behind one "+N więcej" row. The big ✓
+/// only comes with no items, so it always fits.
 pub(crate) fn fit(b: &mut Board, budget: u32) {
     if height(b) <= budget {
         return;
     }
     if matches!(b.footer, Footer::OkLine { .. }) {
         b.footer = Footer::Empty;
+    }
+    let total = b.notes.len();
+    while height(b) > budget && b.notes.pop().is_some() {
+        b.notes_more = Some(text::more(total - b.notes.len()));
     }
     while height(b) > budget {
         let Some(c) = b.check.as_mut() else { return };
@@ -284,6 +331,7 @@ fn network(
     input: &SourceInput<UnifiSnapshot>,
     now: DateTime<Tz>,
     items: &mut Vec<Item>,
+    info: &mut Vec<Item>,
 ) -> Vec<Figure> {
     let u = match source(input, now) {
         Source::Live(u) => u,
@@ -320,7 +368,7 @@ fn network(
             }
         }
     };
-    network_items(u, primary, items);
+    network_items(u, primary, items, info);
     vec![wan, client_figure(wifi_tile(u)), client_figure(lan_tile(u))]
 }
 
@@ -335,8 +383,13 @@ fn stale(label: &str, value: String, items: &mut Vec<Item>) -> Vec<Figure> {
 }
 
 /// Failing spare WANs by name, then offline and pending devices as one item.
-/// Devices in progress are only informative and not listed.
-fn network_items(u: &UnifiSnapshot, primary: Option<usize>, items: &mut Vec<Item>) {
+/// Devices only in progress are a quiet info row.
+fn network_items(
+    u: &UnifiSnapshot,
+    primary: Option<usize>,
+    items: &mut Vec<Item>,
+    info: &mut Vec<Item>,
+) {
     for (j, w) in u.wans.iter().enumerate() {
         let look = Look::of(w.level);
         if Some(j) == primary || w.idle || !look.is_problem() {
@@ -360,6 +413,8 @@ fn network_items(u: &UnifiSnapshot, primary: Option<usize>, items: &mut Vec<Item
             Look::Warn
         };
         items.push(Item::new(look, pl::DEVICES, n.to_string()));
+    } else if d.level == Level::Info && !d.in_progress.is_empty() {
+        info.push(Item::info(pl::DEVICES, d.in_progress.len().to_string()));
     }
 }
 
@@ -381,6 +436,7 @@ fn nas(
     input: &SourceInput<SynologySnapshot>,
     now: DateTime<Tz>,
     items: &mut Vec<Item>,
+    info: &mut Vec<Item>,
     ok_areas: &mut Vec<&'static str>,
 ) -> NasRow {
     let blank = NasRow {
@@ -406,9 +462,16 @@ fn nas(
     }
     let mut storage: Option<Row> = None;
     for r in nas_rows(s) {
+        if r.look == Look::Info {
+            // Storage too: its problems stay on the NAS row, but a scrub or a
+            // repair would show nowhere.
+            info.push(Item::info(r.label.clone(), info_value(&r)));
+        }
         if r.label == pl::STORAGE {
             storage = Some(r);
-        } else if matches!(r.look, Look::Ok | Look::Info) {
+        } else if r.look == Look::Info {
+            // Listed above, so not among the fine areas.
+        } else if r.look == Look::Ok {
             ok_areas.extend(ok_name(&r.label));
         } else {
             // Warn, error, or an area that could not be read.
@@ -435,6 +498,15 @@ fn nas(
         bar_pct,
         value,
     }
+}
+
+/// An info row's value: the area's first reason, else its value (Updates
+/// keeps no reasons: its value or the unchecked note).
+fn info_value(r: &Row) -> String {
+    r.note
+        .as_deref()
+        .and_then(|n| n.split(pl::PROBLEM_SEP).next())
+        .map_or_else(|| r.value.clone(), str::to_string)
 }
 
 /// Pi-hole as an item when it needs attention, else a fine area. A failing

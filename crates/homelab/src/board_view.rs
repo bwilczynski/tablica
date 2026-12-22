@@ -57,7 +57,9 @@ impl Look {
     fn mark(self) -> &'static str {
         match self {
             Look::Ok => "✓",
-            Look::Info | Look::Warn => "⚠",
+            // Info is drawn with its own icon, not a character.
+            Look::Info => "",
+            Look::Warn => "⚠",
             Look::Error => "✗",
             Look::Nodata => "?",
         }

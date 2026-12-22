@@ -12,8 +12,8 @@ use crate::dashboard::HomelabDashboard;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::test_support::{
-    SampleState, calm_pihole, calm_synology, calm_unifi, sample_config, sample_now, sample_twydo,
-    sample_weather, seeded_homelab, task, worst_health,
+    SampleState, all_ok_synology, calm_pihole, calm_synology, calm_unifi, sample_config,
+    sample_now, sample_twydo, sample_weather, seeded_homelab, task, worst_health,
 };
 use crate::twydo::TaskKind;
 use crate::unifi::{Level, UnifiSnapshot};
@@ -653,7 +653,8 @@ fn long_text_screen() -> HomelabView {
     spare.name = "Backup Internet over the neighbours' fibre line and then some more".into();
     board_screen(
         &unifi,
-        &calm_synology(now),
+        // Every NAS area fine, so the ok line names five and wraps.
+        &all_ok_synology(now),
         &calm_pihole(now),
         false,
         Some("Sync stalled because the remote calendar refused every change made today"),

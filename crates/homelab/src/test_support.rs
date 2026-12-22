@@ -172,6 +172,22 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
     }
 }
 
+/// `calm_synology` with every area ok: its packages up to date, so nothing is
+/// at info.
+pub fn all_ok_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
+    let mut s = calm_synology(now);
+    s.data.updates = Some(AreaState {
+        level: Level::Ok,
+        problems: vec![],
+    });
+    s.data.update_counts = Some(UpdatesCount {
+        behind: 0,
+        up_to_date: 5,
+        total: 5,
+    });
+    s
+}
+
 /// A Pi-hole that answers, blocks and resolves the home zone.
 pub fn calm_pihole(now: DateTime<Tz>) -> Stamped<PiholeSnapshot> {
     Stamped {

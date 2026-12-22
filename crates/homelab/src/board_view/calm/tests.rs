@@ -2,7 +2,7 @@ use super::*;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::{AreaState, SynologySnapshot};
 use crate::tasks_view::COLUMN_PX;
-use crate::test_support::{calm_pihole, calm_synology, calm_unifi, worst_health};
+use crate::test_support::{all_ok_synology, calm_pihole, calm_synology, calm_unifi, worst_health};
 use crate::text;
 use crate::text::pl;
 use crate::unifi::{InProgress, Level, UnifiSnapshot};
@@ -26,7 +26,16 @@ struct Fx {
     sync: Option<&'static str>,
 }
 
+/// Every area ok: nothing at info.
 fn calm() -> Fx {
+    Fx {
+        s: all_ok_synology(now()),
+        ..sample()
+    }
+}
+
+/// The mockup's sample: updates are at info.
+fn sample() -> Fx {
     Fx {
         u: calm_unifi(now()),
         s: calm_synology(now()),
@@ -159,7 +168,6 @@ fn calm_is_all_ok() {
         })
     );
     assert_eq!(b.check, None);
-    // Updates is info in the fixture: fine, so named.
     assert_eq!(
         b.footer,
         Footer::AllOk {
@@ -290,12 +298,122 @@ fn items_worst_first() {
     );
 }
 
+// ---- info ----------------------------------------------------------------
+
+fn note_items(b: &Board) -> Vec<(Look, &str, &str, &str)> {
+    b.notes
+        .iter()
+        .map(|i| (i.look, i.mark, i.label.as_str(), i.value.as_str()))
+        .collect()
+}
+
 #[test]
-fn info_areas_not_listed() {
+fn info_area_is_a_quiet_note() {
     let mut fx = calm();
-    fx.s.data.containers = area(Level::Info, &["checking"]);
+    fx.s.data.disks = area(Level::Info, &["volume_1 repairing"]);
     let b = fx.board();
     assert_eq!(b.check, None);
+    let repairing = pl::nas_problem(pl::DISKS, "volume_1 repairing");
+    assert_eq!(
+        note_items(&b),
+        vec![(Look::Info, "", pl::DISKS, repairing.as_str())]
+    );
+    assert_eq!(
+        b.footer,
+        Footer::AllOk {
+            title: pl::ALL_OK,
+            checked: pl::checked(&["kontenery", "kopie", "aktualizacje", "DNS"]),
+        }
+    );
+}
+
+#[test]
+fn storage_scrub_is_an_info_row() {
+    let mut fx = calm();
+    fx.s.data.volumes = area(Level::Info, &["pool p1 scrubbing 12% (volume_1)"]);
+    let b = fx.board();
+    assert_eq!(
+        note_items(&b),
+        vec![(
+            Look::Info,
+            "",
+            pl::STORAGE,
+            "pula p1: sprawdzanie 12% (volume_1)"
+        )]
+    );
+    let nas = b.nas.unwrap();
+    assert_eq!((nas.mark, nas.bar_pct), (None, Some(73)));
+}
+
+#[test]
+fn updates_info_row_uses_counts() {
+    let b = sample().board();
+    assert_eq!(
+        note_items(&b),
+        vec![(Look::Info, "", pl::UPDATES, pl::behind(2).as_str())]
+    );
+}
+
+#[test]
+fn devices_in_progress_are_a_note() {
+    let mut fx = calm();
+    let d = &mut fx.u.data.devices;
+    d.level = Level::Info;
+    d.in_progress = vec![InProgress {
+        name: "ap".into(),
+        state: "upgrading".into(),
+    }];
+    let b = fx.board();
+    assert_eq!(note_items(&b), vec![(Look::Info, "", pl::DEVICES, "1")]);
+}
+
+#[test]
+fn info_rows_close_the_list() {
+    let mut fx = calm();
+    fx.s.data.containers = area(Level::Warn, &[]);
+    fx.s.data.disks = area(Level::Info, &["volume_1 repairing"]);
+    let b = build(
+        &inputs(failing(Some(&fx.u)), ok(&fx.s), ok(&fx.p), None),
+        false,
+    );
+    let looks: Vec<Look> = items(&b).into_iter().map(|(l, _, _)| l).collect();
+    assert_eq!(looks, vec![Look::Warn, Look::Nodata, Look::Info]);
+    assert_eq!(b.check.as_ref().unwrap().count, 3);
+    assert!(b.notes.is_empty());
+}
+
+#[test]
+fn figure_problem_lists_info() {
+    let mut fx = calm();
+    let w = &mut fx.u.data.wans[0];
+    w.level = Level::Error;
+    w.connected = false;
+    fx.s.data.disks = area(Level::Info, &["volume_1 repairing"]);
+    let b = fx.board();
+    assert!(!matches!(b.footer, Footer::AllOk { .. }));
+    let repairing = pl::nas_problem(pl::DISKS, "volume_1 repairing");
+    assert_eq!(items(&b), vec![(Look::Info, pl::DISKS, repairing.as_str())]);
+    assert!(b.notes.is_empty());
+}
+
+#[test]
+fn five_notes_fit_the_column() {
+    let mut fx = sample();
+    fx.s.data.volumes = area(Level::Info, &["pool p1 scrubbing 12% (volume_1)"]);
+    fx.s.data.disks = area(Level::Info, &["volume_1 repairing"]);
+    fx.s.data.containers = area(Level::Info, &["restarting: app1"]);
+    let d = &mut fx.u.data.devices;
+    d.level = Level::Info;
+    d.in_progress = vec![InProgress {
+        name: "ap".into(),
+        state: "upgrading".into(),
+    }];
+    let b = fx.board();
+    assert!(height(&b) <= COLUMN_PX, "{}", height(&b));
+    assert!(matches!(b.footer, Footer::AllOk { .. }));
+    let hidden = 5 - b.notes.len();
+    assert!(hidden >= 1, "{:?}", b.notes);
+    assert_eq!(b.notes_more, Some(text::more(hidden)));
 }
 
 #[test]
