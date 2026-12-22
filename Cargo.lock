@@ -3652,8 +3652,8 @@ dependencies = [
 
 [[package]]
 name = "synoctl"
-version = "0.5.1"
-source = "git+https://github.com/bwilczynski/synoctl?tag=v0.5.1#de8f361a1bccd8298f3576d0ee867163475fb8a7"
+version = "0.5.2"
+source = "git+https://github.com/bwilczynski/synoctl?tag=v0.5.2#3ef90abdaf191669d59991111936bd2ff3131d37"
 dependencies = [
  "clap",
  "clap_complete",
