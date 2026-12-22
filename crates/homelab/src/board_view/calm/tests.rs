@@ -74,7 +74,10 @@ fn inputs<'a>(
 
 impl Fx {
     fn board(&self) -> Board {
-        build(&inputs(ok(&self.u), ok(&self.s), ok(&self.p), self.sync))
+        build(
+            &inputs(ok(&self.u), ok(&self.s), ok(&self.p), self.sync),
+            false,
+        )
     }
 }
 
@@ -282,6 +285,7 @@ fn items_worst_first() {
         b.footer,
         Footer::OkLine {
             text: pl::ok_line(&["aktualizacje", "DNS"]),
+            two_lines: false,
         }
     );
 }
@@ -334,7 +338,10 @@ fn dns_and_twydo_value_is_first_problem() {
     );
 
     let fx = calm();
-    let down = build(&inputs(ok(&fx.u), ok(&fx.s), failing(Some(&fx.p)), None));
+    let down = build(
+        &inputs(ok(&fx.u), ok(&fx.s), failing(Some(&fx.p)), None),
+        false,
+    );
     assert_eq!(
         (
             item(&down, pl::DNS).look,
@@ -342,7 +349,7 @@ fn dns_and_twydo_value_is_first_problem() {
         ),
         (Look::Error, pl::PIHOLE_DOWN)
     );
-    let never = build(&inputs(ok(&fx.u), ok(&fx.s), cold(), None));
+    let never = build(&inputs(ok(&fx.u), ok(&fx.s), cold(), None), false);
     assert_eq!(
         (
             item(&never, pl::DNS).look,
@@ -358,7 +365,10 @@ fn dns_and_twydo_value_is_first_problem() {
 fn stale_unifi_is_nodata() {
     let mut fx = calm();
     fx.u.fetched_at = (now() - TimeDelta::minutes(25)).with_timezone(&Utc);
-    let b = build(&inputs(failing(Some(&fx.u)), ok(&fx.s), ok(&fx.p), None));
+    let b = build(
+        &inputs(failing(Some(&fx.u)), ok(&fx.s), ok(&fx.p), None),
+        false,
+    );
     assert_eq!(b.figures.len(), 3);
     for f in &b.figures {
         assert_eq!(
@@ -381,7 +391,7 @@ fn stale_and_cold_nas() {
         (failing(Some(&fx.s)), "stan na 14:05"),
         (cold(), pl::NO_DATA),
     ] {
-        let b = build(&inputs(ok(&fx.u), input, ok(&fx.p), None));
+        let b = build(&inputs(ok(&fx.u), input, ok(&fx.p), None), false);
         assert_eq!(
             b.nas,
             Some(NasRow {
@@ -403,7 +413,7 @@ fn stale_and_cold_nas() {
 #[test]
 fn only_unifi() {
     let fx = calm();
-    let b = build(&inputs(ok(&fx.u), None, None, None));
+    let b = build(&inputs(ok(&fx.u), None, None, None), false);
     assert_eq!((b.figures.len(), b.nas.is_none()), (3, true));
     assert_eq!(b.check, None);
     assert_eq!(
@@ -418,7 +428,7 @@ fn only_unifi() {
 #[test]
 fn only_pihole() {
     let fx = calm();
-    let b = build(&inputs(None, None, ok(&fx.p), None));
+    let b = build(&inputs(None, None, ok(&fx.p), None), false);
     assert!(b.figures.is_empty() && b.nas.is_none() && b.check.is_none());
     assert_eq!(
         b.footer,
@@ -440,13 +450,41 @@ fn figure_warn_without_items_gives_ok_line() {
         b.footer,
         Footer::OkLine {
             text: pl::ok_line(&["dyski", "kontenery", "kopie", "aktualizacje", "DNS"]),
+            two_lines: true,
         }
+    );
+    // Two lines are reserved for it.
+    assert_eq!(
+        height(&b),
+        FIGURES_PX + NAS_GAP_PX + NAS_ROW_PX + 2 * OK_LINE_PX
+    );
+}
+
+#[test]
+fn ok_line_fits_one_line_at_full_width() {
+    let mut fx = calm();
+    fx.u.data.wired.level = Level::Warn;
+    let b = build(&inputs(ok(&fx.u), ok(&fx.s), ok(&fx.p), None), true);
+    assert!(
+        matches!(
+            b.footer,
+            Footer::OkLine {
+                two_lines: false,
+                ..
+            }
+        ),
+        "{:?}",
+        b.footer
+    );
+    assert_eq!(
+        height(&b),
+        FIGURES_PX + NAS_GAP_PX + NAS_ROW_PX + OK_LINE_PX
     );
 }
 
 #[test]
 fn nothing_configured_is_empty() {
-    let b = build(&inputs(None, None, None, None));
+    let b = build(&inputs(None, None, None, None), false);
     assert!(b.figures.is_empty() && b.nas.is_none() && b.check.is_none());
     assert_eq!(b.footer, Footer::Empty);
 }
@@ -454,7 +492,7 @@ fn nothing_configured_is_empty() {
 #[test]
 fn no_ok_areas_gives_empty_footer() {
     let fx = calm();
-    let b = build(&inputs(None, None, failing(Some(&fx.p)), None));
+    let b = build(&inputs(None, None, failing(Some(&fx.p)), None), false);
     assert!(b.check.is_some());
     assert_eq!(b.footer, Footer::Empty);
 }
@@ -494,12 +532,10 @@ fn with_problems(n: usize) -> Fx {
 #[test]
 fn worst_case_fits_with_more() {
     let h = worst_health(now());
-    let b = build(&inputs(
-        ok(&h.unifi),
-        ok(&h.synology),
-        ok(&h.pihole),
-        h.sync,
-    ));
+    let b = build(
+        &inputs(ok(&h.unifi), ok(&h.synology), ok(&h.pihole), h.sync),
+        false,
+    );
     let c = b.check.as_ref().unwrap();
     assert!(height(&b) <= COLUMN_PX, "{}", height(&b));
     assert!(c.items.len() < c.count);

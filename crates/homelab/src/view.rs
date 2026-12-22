@@ -87,7 +87,8 @@ pub fn build(
         }),
         // Without a right column, the tasks take the full width.
         tasks: twydo.map(|t| build_tasks(t, now, !any_right)),
-        right: any_right.then(|| calm::build(&health)),
+        // Without a task column, the board takes the full width.
+        right: any_right.then(|| calm::build(&health, twydo.is_none())),
     }
 }
 
