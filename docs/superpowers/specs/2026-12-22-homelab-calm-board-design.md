@@ -110,8 +110,8 @@ Considered with mockups of a calm and a problem state each:
   count). Storage problems show on the NAS row, not as a list row.
 - A row's value is today's first-line value; where that's empty (DNS, Twydo) it is the
   first problem text, ellipsized. No second lines.
-- **Info** areas are not listed (my call: info isn't something to act on; today's
-  notes for info areas are dropped).
+- ~~**Info** areas are not listed.~~ Superseded: info areas get quiet rows, see
+  [2026-12-22-homelab-info-rows-design.md](2026-12-22-homelab-info-rows-design.md).
 - When the list does not fit, the last rows give way to one "+N więcej" row (my call;
   reuses `text::more`).
 
