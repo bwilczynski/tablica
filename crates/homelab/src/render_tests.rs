@@ -278,16 +278,154 @@ fn area(px: &[u8], xs: Range<u32>, ys: Range<u32>) -> Vec<u8> {
         .collect()
 }
 
-/// The calm sample, as a view model.
+/// The calm sample with every area fine, as a view model: the big ✓ alone.
 fn calm_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
     board_screen(
         &calm_unifi(now),
-        &calm_synology(now),
+        &all_ok_synology(now),
         &calm_pihole(now),
         false,
         None,
     )
+}
+
+/// The calm sample (updates at info) plus a storage scrub: two notes under
+/// the ✓.
+fn info_screen() -> HomelabView {
+    let now = sample_now(SampleState::Calm);
+    let mut synology = calm_synology(now);
+    synology.data.volumes = Some(crate::synology::AreaState {
+        level: Level::Info,
+        problems: vec!["pool p1 scrubbing 12% (volume_1)".into()],
+    });
+    board_screen(&calm_unifi(now), &synology, &calm_pihole(now), false, None)
+}
+
+/// Each note's band, the notes sitting at the column's foot above their
+/// "+N więcej"; and that row's band.
+fn note_bands(b: &Board) -> (Vec<Range<u32>>, Option<Range<u32>>) {
+    let foot = BOARD_TOP + crate::tasks_view::COLUMN_PX;
+    let more = b.notes_more.as_ref().map(|_| foot - calm::MORE_PX..foot);
+    let end = more.as_ref().map_or(foot, |m| m.start);
+    let start = end - calm::ITEM_PX * b.notes.len() as u32;
+    let bands = (0..b.notes.len() as u32)
+        .map(|i| start + i * calm::ITEM_PX..start + (i + 1) * calm::ITEM_PX)
+        .collect();
+    (bands, more)
+}
+
+/// Whether any pixel in the box is `grey`.
+fn has(px: &[u8], xs: Range<u32>, ys: Range<u32>, grey: u8) -> bool {
+    area(px, xs, ys).contains(&grey)
+}
+
+#[test]
+fn info_rows_are_quiet() {
+    let v = info_screen();
+    let b = board(&v);
+    assert_eq!(b.notes.len(), 2, "{:?}", b.notes);
+    let px = pixels(&as_view(&v));
+    let (bands, _) = note_bands(b);
+    for band in &bands {
+        let ys = band.start + 4..band.end - 4;
+        // The mark: ink in its 18px cell, grey only.
+        assert!(has(&px, R_LEFT..R_LEFT + 18, ys.clone(), 85), "no mark");
+        assert!(!has(&px, R_LEFT..R_LEFT + 18, ys.clone(), 0), "black mark");
+        // Label and value: grey, never black.
+        assert!(has(&px, R_LEFT + 26..R_RIGHT, ys.clone(), 85), "no text");
+        assert!(!has(&px, R_LEFT + 26..R_RIGHT, ys, 0), "black text");
+    }
+    // A rule above the first note, across the column.
+    let first = bands[0].start;
+    let rule = (first - calm::NOTES_HEAD_PX..first)
+        .any(|y| hruns(&px, y, R_LEFT..R_RIGHT, 170, 300).len() == 1);
+    assert!(rule, "no rule above the notes");
+    // The ✓ block above it, in black.
+    let top = nas_band(b).end;
+    assert!(has(
+        &px,
+        R_LEFT..R_RIGHT,
+        top..first - calm::NOTES_HEAD_PX,
+        0
+    ));
+}
+
+#[test]
+fn info_row_in_list_is_quiet() {
+    let now = sample_now(SampleState::Calm);
+    let mut synology = calm_synology(now);
+    synology.data.containers = Some(crate::synology::AreaState {
+        level: Level::Warn,
+        problems: vec![],
+    });
+    let v = board_screen(&calm_unifi(now), &synology, &calm_pihole(now), false, None);
+    let b = board(&v);
+    let looks: Vec<Look> = b
+        .check
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.look)
+        .collect();
+    assert_eq!(looks, [Look::Warn, Look::Info]);
+    let px = pixels(&as_view(&v));
+    let (bands, _) = item_bands(b);
+    let ys = |r: &Range<u32>| r.start + 4..r.end - 4;
+    assert!(
+        has(&px, R_LEFT..R_RIGHT, ys(&bands[0]), 0),
+        "warn not black"
+    );
+    assert!(
+        !has(&px, R_LEFT..R_RIGHT, ys(&bands[1]), 0),
+        "info is black"
+    );
+    assert!(
+        has(&px, R_LEFT..R_RIGHT, ys(&bands[1]), 85),
+        "info not drawn"
+    );
+}
+
+#[test]
+fn notes_overflow_stays_in_column() {
+    let now = sample_now(SampleState::Calm);
+    let mut unifi = calm_unifi(now);
+    unifi.data.devices.level = Level::Info;
+    unifi.data.devices.in_progress = vec![crate::unifi::InProgress {
+        name: "ap".into(),
+        state: "upgrading".into(),
+    }];
+    let mut synology = calm_synology(now);
+    let info = |p: &str| {
+        Some(crate::synology::AreaState {
+            level: Level::Info,
+            problems: vec![p.into()],
+        })
+    };
+    synology.data.volumes = info("pool p1 scrubbing 12% (volume_1)");
+    synology.data.disks = info("volume_1 repairing");
+    synology.data.containers = info("restarting: app1");
+    let v = board_screen(&unifi, &synology, &calm_pihole(now), false, None);
+    let b = board(&v);
+    assert!(b.notes_more.is_some(), "{:?}", b.notes);
+    let px = pixels(&as_view(&v));
+    let (bands, more) = note_bands(b);
+    let more = more.unwrap();
+    assert!(has(&px, R_LEFT..R_RIGHT, more.clone(), 85), "no +N więcej");
+    let last = bands.last().unwrap();
+    assert!(has(&px, R_LEFT..R_RIGHT, last.start + 4..last.end - 4, 85));
+    assert!(more.end <= 480);
+}
+
+#[test]
+fn all_ok_without_notes_has_no_notes_block() {
+    let v = calm_screen();
+    assert!(board(&v).notes.is_empty());
+    let html = html(&as_view(&v));
+    assert!(!html.contains(r#"class="notes""#));
+    assert!(!html.contains("allok small"));
+    assert!(html.contains(r#"class="allok""#));
 }
 
 #[test]
@@ -808,6 +946,7 @@ fn write_previews() {
         ("board-states", as_view(&states_screen())),
         ("dns-down", as_view(&dns_down_screen())),
         ("long-text", as_view(&long_text_screen())),
+        ("info", as_view(&info_screen())),
     ];
     for (name, view) in jobs {
         let png = r.render("homelab", &view, BitDepth::Two).unwrap();
