@@ -200,9 +200,12 @@ mod tests {
             right.footer,
             calm::Footer::AllOk {
                 title: "Wszystko działa",
-                checked: "dyski · kontenery · kopie · aktualizacje".into(),
+                checked: "dyski · kontenery · kopie".into(),
             }
         );
+        // The sample's updates are at info: a note under the ✓.
+        let notes: Vec<_> = right.notes.iter().map(|n| n.label.as_str()).collect();
+        assert_eq!(notes, ["Aktualizacje"]);
     }
 
     #[test]
