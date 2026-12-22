@@ -395,8 +395,14 @@ pub(crate) mod pl {
             let (status_line, suffix) = problem
                 .split_once(" (")
                 .map_or((problem, None), |(line, suffix)| (line, Some(suffix)));
+            // A scrub carries its progress after the state: "scrubbing 12%".
+            let (status_line, progress) = match status_line.rsplit_once(' ') {
+                Some((line, p)) if p.ends_with('%') => (line, Some(p)),
+                _ => (status_line, None),
+            };
             if let Some((name, status)) = status_line.rsplit_once(' ') {
                 let label = match status {
+                    "scrubbing" => "sprawdzanie",
                     "repairing" => "naprawa",
                     "degraded" => "degradacja",
                     "crashed" => "awaria",
@@ -410,6 +416,10 @@ pub(crate) mod pl {
                     .strip_prefix("pool ")
                     .map_or_else(|| name.to_string(), |id| format!("pula {id}"));
                 let mut translated = named(&name, label);
+                if let Some(progress) = progress {
+                    translated.push(' ');
+                    translated.push_str(progress);
+                }
                 if let Some(suffix) = suffix {
                     translated.push_str(" (");
                     translated.push_str(suffix);
@@ -488,6 +498,16 @@ mod pl_tests {
                 pl::STORAGE,
                 "volume_1 95% used (9 TB of 10 TB)",
                 "volume_1 95% zajęte (9 TB z 10 TB)",
+            ),
+            (
+                pl::STORAGE,
+                "pool reuse_1 scrubbing 12% (volume_1)",
+                "pula reuse_1: sprawdzanie 12% (volume_1)",
+            ),
+            (
+                pl::STORAGE,
+                "pool reuse_1 scrubbing (volume_1)",
+                "pula reuse_1: sprawdzanie (volume_1)",
             ),
             (pl::DISKS, "sda failing", "sda: usterka"),
             (pl::DISKS, "sda 60°C", "sda 60°C"),
