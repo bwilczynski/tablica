@@ -38,8 +38,11 @@
      8px margin (FIGURES_PX), the NAS row 36 (NAS_ROW_PX) 12 under them
      (NAS_GAP_PX), the list's head 38: 14 above, the 20px label, 4 under it
      (LIST_HEAD_PX), items 36 (ITEM_PX), "+N więcej" 24 (MORE_PX), the ok
-     line 24 (OK_LINE_PX), two lines 48 when it is too long for one. Content
-     312px wide (CONTENT_PX); three figures 8px apart, an
+     line 24 (OK_LINE_PX), two lines 48 when it is too long for one. With
+     notes the big ✓ shrinks: tick 44, gap 6, title 32 (ALL_OK_PX), gap 6 and
+     the 20px fine areas (ALL_OK_CHECKED_PX); the notes' rule: 8 above, 1, 4
+     under (NOTES_HEAD_PX); notes are items (ITEM_PX). Content 312px wide
+     (CONTENT_PX); three figures 8px apart, an
      error figure growing 1.5. */
   .R { flex: 1; min-width: 0; padding: 12px 18px; display: flex; flex-direction: column; overflow: hidden; }
   .L + .R { border-left: 2px solid #aaa; }
@@ -72,10 +75,14 @@
   .ci .v { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; font-weight: 800; }
   .ci.warn .lb { font-weight: 700; }
   .ci.nodata { color: #555; }
+  /* An info row: grey and quiet, its mark an icon. */
+  .ci.info { color: #555; }
+  .ci.info .lb, .ci.info .v { font-weight: 500; }
+  .ci .mk svg { width: 18px; height: 18px; }
   /* An error item or NAS row: black, 8px wider on each side; its white
      bottom border keeps two error items apart. */
   .ci.error, .nasr.error { background: #000; color: #fff; border-radius: 6px; margin-left: -8px; margin-right: -8px; padding: 0 8px; border-bottom: 1px solid #fff; }
-  .chk .more { padding-left: 26px; }
+  .chk .more, .notes .more { padding-left: 26px; }
   /* One line of text, not a flex row: takumi cuts it with "…" only so. */
   .okline { height: 24px; line-height: 24px; margin-top: auto; flex-shrink: 0; font-size: 16px; font-weight: 500; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .okline.l2 { height: 48px; white-space: normal; line-clamp: 2; }
@@ -83,6 +90,9 @@
   .allok { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto 0; flex-shrink: 0; }
   .allok svg { width: 56px; height: 56px; }
   .allok .t { font-size: 26px; font-weight: 800; line-height: 32px; }
+  .allok.small { gap: 6px; }
+  .allok.small svg { width: 44px; height: 44px; }
+  .notes { display: flex; flex-direction: column; margin-top: 8px; border-top: 1px solid #aaa; padding-top: 4px; flex-shrink: 0; }
   .allok .c { max-width: 312px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 500; line-height: 20px; color: #555; white-space: nowrap; }
   .bar { width: 90px; height: 14px; border: 2px solid #000; border-radius: 7px; margin-left: auto; padding: 2px; display: flex; flex-shrink: 0; }
   .bar .fill { height: 6px; border-radius: 3px; background: #000; }
@@ -127,13 +137,22 @@
     <div class="chk">
       <div class="lbl"><div>{{ c.label }}</div><div class="n">{{ c.count }}</div></div>
       {%- for i in c.items %}
-      <div class="ci {{ i.look }}"><div class="mk">{{ i.mark }}</div><div class="lb">{{ i.label }}</div><div class="v">{{ i.value }}</div></div>
+      <div class="ci {{ i.look }}"><div class="mk">{% if i.look == "info" %}{% include "icons/info.svg" %}{% else %}{{ i.mark }}{% endif %}</div><div class="lb">{{ i.label }}</div><div class="v">{{ i.value }}</div></div>
       {%- endfor %}
       {%- if c.more %}<div class="more">{{ c.more }}</div>{% endif %}
     </div>
     {%- endif %}
     {%- if right.footer.kind == "all_ok" %}
-    <div class="allok">{% include "icons/check.svg" %}<div class="t">{{ right.footer.title }}</div>{% if right.footer.checked %}<div class="c">{{ right.footer.checked }}</div>{% endif %}</div>
+    {%- set has_notes = right.notes or right.notes_more %}
+    <div class="allok{% if has_notes %} small{% endif %}">{% include "icons/check.svg" %}<div class="t">{{ right.footer.title }}</div>{% if right.footer.checked %}<div class="c">{{ right.footer.checked }}</div>{% endif %}</div>
+    {%- if has_notes %}
+    <div class="notes">
+      {%- for i in right.notes %}
+      <div class="ci info"><div class="mk">{% include "icons/info.svg" %}</div><div class="lb">{{ i.label }}</div><div class="v">{{ i.value }}</div></div>
+      {%- endfor %}
+      {%- if right.notes_more %}<div class="more">{{ right.notes_more }}</div>{% endif %}
+    </div>
+    {%- endif %}
     {%- elif right.footer.kind == "ok_line" %}
     <div class="okline{% if right.footer.two_lines %} l2{% endif %}"><span class="ck">✓</span> {{ right.footer.text }}</div>
     {%- endif %}
