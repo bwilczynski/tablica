@@ -14,6 +14,7 @@ use super::{
     HealthInputs, Look, Row, Source, SourceInput, Tile, dns_row, lan_tile, nas_rows, primary_wan,
     source, wan_view, wifi_tile,
 };
+use crate::measure;
 use crate::pihole::PiholeSnapshot;
 use crate::synology::SynologySnapshot;
 use crate::tasks_view::COLUMN_PX;
@@ -30,7 +31,14 @@ pub(crate) const NAS_ROW_PX: u32 = 36;
 pub(crate) const LIST_HEAD_PX: u32 = 38;
 pub(crate) const ITEM_PX: u32 = 36;
 pub(crate) const MORE_PX: u32 = 24;
+/// One line of the ok line; a long one wraps to two.
 pub(crate) const OK_LINE_PX: u32 = 24;
+/// The column's content width beside the tasks, which the ok line wraps in.
+pub(crate) const CONTENT_PX: f32 = 312.0;
+/// The same without the tasks, when the board takes the whole width.
+pub(crate) const FULL_CONTENT_PX: f32 = 764.0;
+/// The ok line's text: 16px, the ✓ at weight 800, the rest at 500.
+const OK_FONT: f32 = 16.0;
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Board {
@@ -94,9 +102,10 @@ pub enum Footer {
         title: &'static str,
         checked: String,
     },
-    /// "✓ Dyski i DNS działają".
+    /// "✓ Dyski i DNS działają"; `two_lines` when it is too long for one.
     OkLine {
         text: String,
+        two_lines: bool,
     },
     Empty,
 }
@@ -112,14 +121,16 @@ impl Item {
     }
 }
 
-/// The board, fitted to the column.
-pub fn build(inputs: &HealthInputs) -> Board {
-    let mut b = unfitted(inputs);
+/// The board, fitted to the column; `full` when there is no task column and
+/// the board takes the whole width.
+pub fn build(inputs: &HealthInputs, full: bool) -> Board {
+    let width = if full { FULL_CONTENT_PX } else { CONTENT_PX };
+    let mut b = unfitted(inputs, width);
     fit(&mut b, COLUMN_PX);
     b
 }
 
-fn unfitted(inputs: &HealthInputs) -> Board {
+fn unfitted(inputs: &HealthInputs, width: f32) -> Board {
     let mut items = Vec::new();
     let mut ok_areas = Vec::new();
     let figures = inputs
@@ -142,7 +153,7 @@ fn unfitted(inputs: &HealthInputs) -> Board {
     }
     // Stable: ties keep the order above.
     items.sort_by_key(|i| Reverse(i.look.rank()));
-    let footer = footer(&figures, nas.as_ref(), &items, &ok_areas);
+    let footer = footer(&figures, nas.as_ref(), &items, &ok_areas, width);
     Board {
         figures,
         nas,
@@ -157,7 +168,13 @@ fn unfitted(inputs: &HealthInputs) -> Board {
     }
 }
 
-fn footer(figures: &[Figure], nas: Option<&NasRow>, items: &[Item], ok_areas: &[&str]) -> Footer {
+fn footer(
+    figures: &[Figure],
+    nas: Option<&NasRow>,
+    items: &[Item],
+    ok_areas: &[&str],
+    width: f32,
+) -> Footer {
     // Anything but fine or informative, missing data included, rules out the big ✓.
     let fine = |l: Look| matches!(l, Look::Ok | Look::Info);
     let problem = figures.iter().any(|f| !fine(f.look)) || nas.is_some_and(|n| !fine(n.look));
@@ -171,10 +188,20 @@ fn footer(figures: &[Figure], nas: Option<&NasRow>, items: &[Item], ok_areas: &[
     } else if ok_areas.is_empty() {
         Footer::Empty
     } else {
+        let text = pl::ok_line(ok_areas);
         Footer::OkLine {
-            text: pl::ok_line(ok_areas),
+            two_lines: ok_line_wraps(&text, width),
+            text,
         }
     }
+}
+
+/// Whether "✓ {text}" overflows one line `width` wide, with the same free
+/// margin the task titles keep.
+fn ok_line_wraps(text: &str, width: f32) -> bool {
+    let w = measure::text_width("✓", OK_FONT, 800.0)
+        + measure::text_width(&format!(" {text}"), OK_FONT, 500.0);
+    w > width * (1.0 - measure::MARGIN)
 }
 
 // ---- fit -----------------------------------------------------------------
@@ -190,13 +217,14 @@ pub(crate) fn height(b: &Board) -> u32 {
         LIST_HEAD_PX + ITEM_PX * c.items.len() as u32 + c.more.as_ref().map_or(0, |_| MORE_PX)
     });
     let footer = match b.footer {
-        Footer::OkLine { .. } => OK_LINE_PX,
+        Footer::OkLine { two_lines, .. } => OK_LINE_PX * if two_lines { 2 } else { 1 },
         Footer::AllOk { .. } | Footer::Empty => 0,
     };
     figures + nas + list + footer
 }
 
-/// Gives up, until the board fits `budget`: the ok line, then items from the
+/// Gives up, until the board fits `budget`: the ok line (whole, never cut
+/// short), then items from the
 /// last up, behind one "+N więcej" row. The big ✓ only comes with no items,
 /// so it always fits.
 pub(crate) fn fit(b: &mut Board, budget: u32) {

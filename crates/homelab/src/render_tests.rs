@@ -641,7 +641,8 @@ fn full_budget_screen() -> HomelabView {
     board_screen(&unifi, &synology, &pihole, false, Some("Sync failing"))
 }
 
-/// A long spare WAN name and a long Twydo headline: each cut with `…`.
+/// A long spare WAN name and a long Twydo headline: each cut with `…`; the
+/// ok line under them wraps.
 fn long_text_screen() -> HomelabView {
     let now = sample_now(SampleState::Calm);
     let mut unifi = calm_unifi(now);
@@ -713,20 +714,24 @@ fn long_text_ends_in_ellipsis() {
     let last3 = &got[got.len().saturating_sub(3)..];
     assert_eq!(last3.len(), 3, "{got:?}");
     assert!(last3.iter().all(|&w| w <= 5), "{got:?} is not an ellipsis");
-    // The ok line, at the column's foot: cut with three dots too.
-    assert!(matches!(b.footer, calm::Footer::OkLine { .. }));
+    // The ok line, at the column's foot: too long for one line, so it wraps
+    // to a second one instead of being cut.
+    assert!(matches!(
+        b.footer,
+        calm::Footer::OkLine {
+            two_lines: true,
+            ..
+        }
+    ));
     let foot = BOARD_TOP + crate::tasks_view::COLUMN_PX;
-    let ys = foot - calm::OK_LINE_PX..foot;
-    let end = last_ink(&px, R_LEFT..R_RIGHT, ys.clone(), 255).expect("no ok line");
-    assert!(end + 12 >= R_RIGHT, "ok line ends at {end}");
-    let dots = crate::measure::text_width("…", 16.0, 500.0).ceil() as u32 + 1;
-    let got = clusters(&px, end, dots, ys, 255);
-    let last3 = &got[got.len().saturating_sub(3)..];
-    assert_eq!(last3.len(), 3, "ok line: {got:?}");
+    let first = foot - 2 * calm::OK_LINE_PX..foot - calm::OK_LINE_PX;
+    let second = foot - calm::OK_LINE_PX..foot;
     assert!(
-        last3.iter().all(|&w| w <= 4),
-        "ok line: {got:?} is not an ellipsis"
+        last_ink(&px, R_LEFT..R_RIGHT, first, 255).is_some(),
+        "no first ok line"
     );
+    let end = last_ink(&px, R_LEFT..R_RIGHT, second, 255).expect("no second ok line");
+    assert!(end + 40 < R_RIGHT, "second ok line ends at {end}: cut?");
 }
 
 /// Every source configured and calm, but nothing fetched yet.

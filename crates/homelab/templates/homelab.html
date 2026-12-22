@@ -38,7 +38,8 @@
      8px margin (FIGURES_PX), the NAS row 36 (NAS_ROW_PX) 12 under them
      (NAS_GAP_PX), the list's head 38: 14 above, the 20px label, 4 under it
      (LIST_HEAD_PX), items 36 (ITEM_PX), "+N więcej" 24 (MORE_PX), the ok
-     line 24 (OK_LINE_PX). Content 312px wide; three figures 8px apart, an
+     line 24 (OK_LINE_PX), two lines 48 when it is too long for one. Content
+     312px wide (CONTENT_PX); three figures 8px apart, an
      error figure growing 1.5. */
   .R { flex: 1; min-width: 0; padding: 12px 18px; display: flex; flex-direction: column; overflow: hidden; }
   .L + .R { border-left: 2px solid #aaa; }
@@ -77,6 +78,7 @@
   .chk .more { padding-left: 26px; }
   /* One line of text, not a flex row: takumi cuts it with "…" only so. */
   .okline { height: 24px; line-height: 24px; margin-top: auto; flex-shrink: 0; font-size: 16px; font-weight: 500; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .okline.l2 { height: 48px; white-space: normal; line-clamp: 2; }
   .okline .ck { color: #000; font-weight: 800; }
   .allok { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto 0; flex-shrink: 0; }
   .allok svg { width: 56px; height: 56px; }
@@ -133,7 +135,7 @@
     {%- if right.footer.kind == "all_ok" %}
     <div class="allok">{% include "icons/check.svg" %}<div class="t">{{ right.footer.title }}</div>{% if right.footer.checked %}<div class="c">{{ right.footer.checked }}</div>{% endif %}</div>
     {%- elif right.footer.kind == "ok_line" %}
-    <div class="okline"><span class="ck">✓</span> {{ right.footer.text }}</div>
+    <div class="okline{% if right.footer.two_lines %} l2{% endif %}"><span class="ck">✓</span> {{ right.footer.text }}</div>
     {%- endif %}
   </div>
   {%- endif %}
