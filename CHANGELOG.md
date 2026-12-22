@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/bwilczynski/tablica/compare/v0.3.4...v0.4.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **homelab:** the network tiles, the device strip, the section notes (device and alarm counts, NAS uptime) and the rows' second lines are gone.
+
+### Added
+
+* **homelab:** calm status board ([bbcf495](https://github.com/bwilczynski/tablica/commit/bbcf49573340aec3b445edccdd18fadff0a00ac7))
+
+
+### Fixed
+
+* **homelab:** a NAS data scrub reads as info, not missing data ([1596773](https://github.com/bwilczynski/tablica/commit/15967739f5de4fa3a7f5034f33f4895663d77435))
+
 ## [0.3.4](https://github.com/bwilczynski/tablica/compare/v0.3.3...v0.3.4) (2026-12-21)
 
 
