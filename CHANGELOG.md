@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1](https://github.com/bwilczynski/tablica/compare/v0.4.0...v0.4.1) (2026-12-22)
+
+
+### Added
+
+* **homelab:** draw info rows grey with an info mark ([7f1867a](https://github.com/bwilczynski/tablica/commit/7f1867a746159f733965806611adb8b87f0a08d3))
+* **homelab:** info areas as quiet rows on the board ([71fccd6](https://github.com/bwilczynski/tablica/commit/71fccd62752a9f04b8e472a80e4d7468bcb65053))
+* **homelab:** translate a NAS data scrub ([1ec7e15](https://github.com/bwilczynski/tablica/commit/1ec7e15b2ebba29745215651b7b8069aa492999e))
+
+
+### Fixed
+
+* **homelab:** wrap a long ok line instead of cutting it ([c15799c](https://github.com/bwilczynski/tablica/commit/c15799c42f33627e836de627a3a671ada0ee0364))
+
 ## [0.4.0](https://github.com/bwilczynski/tablica/compare/v0.3.4...v0.4.0) (2026-12-22)
 
 
