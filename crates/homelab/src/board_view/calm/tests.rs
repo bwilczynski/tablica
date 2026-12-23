@@ -334,12 +334,7 @@ fn storage_scrub_is_an_info_row() {
     let b = fx.board();
     assert_eq!(
         note_items(&b),
-        vec![(
-            Look::Info,
-            "",
-            pl::STORAGE,
-            "pula p1: sprawdzanie 12% (volume_1)"
-        )]
+        vec![(Look::Info, "", pl::STORAGE, "sprawdzanie 12%")]
     );
     let nas = b.nas.unwrap();
     assert_eq!((nas.mark, nas.bar_pct), (None, Some(73)));

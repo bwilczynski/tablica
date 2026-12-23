@@ -36,7 +36,7 @@ The look with only info (picked from mockups, "A"):
        Wszystko działa
     kontenery · kopie · DNS
  ───────────────────────────────── (1px #aaa)
- ⓘ Miejsce    pula N: sprawdzanie NN%   (grey, weight 500)
+ ⓘ Wolumen            sprawdzanie NN%   (grey, weight 500)
  ⓘ Aktualizacje      N do aktualizacji
 ```
 
@@ -60,7 +60,7 @@ state, will now show an "Aktualizacje" row under the ✓.
   the area's value when it has no reason. Updates are the exception: their reasons are
   not kept, so the value is today's updates text: "N do aktualizacji"
   (`pl::behind`) or the unchecked note. A scrub's "pool X scrubbing N% (volume_1)"
-  translates to "pula X: sprawdzanie N% (volume_1)". A reason with no translation
+  is cut to "sprawdzanie N%", as the pool and volume do not fit. A reason with no translation
   passes through as today. Ellipsized like any item value.
 - **Fine areas:** an area with an info row leaves the fine list (under the ✓ and in the
   "✓ … działają" line).

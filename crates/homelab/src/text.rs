@@ -176,7 +176,7 @@ pub(crate) mod pl {
 
     pub const NETWORK: &str = "Sieć";
     pub const NAS: &str = "NAS";
-    pub const STORAGE: &str = "Miejsce";
+    pub const STORAGE: &str = "Wolumen";
     pub const DISKS: &str = "Dyski";
     pub const CONTAINERS: &str = "Kontenery";
     pub const BACKUPS: &str = "Kopie zapasowe";
@@ -365,6 +365,7 @@ pub(crate) mod pl {
 
     /// synoctl supplies English problem lines. Translate their known formats
     /// at display time, preserving identifiers, versions and unfamiliar text.
+    /// Only a scrub drops its pool and volumes: they don't fit its row.
     pub fn nas_problem(area: &str, problem: &str) -> String {
         if matches!(area, CONTAINERS | BACKUPS | UPDATES) {
             if let Some((state, names)) = problem.split_once(": ") {
@@ -403,8 +404,11 @@ pub(crate) mod pl {
                 _ => (status_line, None),
             };
             if let Some((name, status)) = status_line.rsplit_once(' ') {
+                if status == "scrubbing" {
+                    return progress
+                        .map_or_else(|| "sprawdzanie".to_string(), |p| format!("sprawdzanie {p}"));
+                }
                 let label = match status {
-                    "scrubbing" => "sprawdzanie",
                     "repairing" => "naprawa",
                     "degraded" => "degradacja",
                     "crashed" => "awaria",
@@ -504,12 +508,12 @@ mod pl_tests {
             (
                 pl::STORAGE,
                 "pool reuse_1 scrubbing 12% (volume_1)",
-                "pula reuse_1: sprawdzanie 12% (volume_1)",
+                "sprawdzanie 12%",
             ),
             (
                 pl::STORAGE,
                 "pool reuse_1 scrubbing (volume_1)",
-                "pula reuse_1: sprawdzanie (volume_1)",
+                "sprawdzanie",
             ),
             (pl::DISKS, "sda failing", "sda: usterka"),
             (pl::DISKS, "sda 60°C", "sda 60°C"),
