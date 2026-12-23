@@ -28,7 +28,10 @@ worth seeing on the board, but it is nothing to fix.
 
 - **synoctl** goes from v0.5.2 to v0.6.0.
 - **Row:** "Kopia zapasowa", value "w toku N%". Just "w toku" when there is no
-  percentage, or when several tasks report one.
+  percentage, or when several tasks may be running.
+- **Reading the line:** synoctl joins running tasks with ", ", so a line with ", " in it
+  shows no percentage, even if it is one task with a comma in its name. A task whose own
+  name ends in "(N%)", with no progress from DSM, would show that number; accepted.
 - **Place:** as any info row: under the big ✓, or closing "Do sprawdzenia" and counted in
   its number.
 - **Backups area:** its level and its own row are decided as today, but the running line
