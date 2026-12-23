@@ -47,6 +47,13 @@ pub struct UpdatesCount {
     pub total: usize,
 }
 
+/// Hyper Backup at work, from the `Backups` row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningBackup {
+    /// `None` when DSM reports no progress, or several tasks run.
+    pub pct: Option<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SynologySnapshot {
     pub system: Option<AreaState>,
@@ -55,6 +62,9 @@ pub struct SynologySnapshot {
     pub containers: Option<AreaState>,
     /// `None` for an area: its package is not installed, so it has no row.
     pub backups: Option<AreaState>,
+    /// Kept apart from `backups`, whose other tasks may have problems.
+    #[serde(default)]
+    pub running_backup: Option<RunningBackup>,
     /// Keeps the area's level; the numbers are in `update_counts`.
     pub updates: Option<AreaState>,
     pub uptime_s: Option<i64>,
@@ -83,7 +93,23 @@ fn area_state(row: Option<&StatusRow>) -> Option<AreaState> {
     })
 }
 
-/// Backups' info is the permanent `checking` state: never shown, so `Ok`.
+/// Takes synoctl's "running: Task A (4%), Task B" line out of the backups
+/// area. A line with ", " may name several tasks, so its percentage is dropped.
+fn take_running(area: &mut Option<AreaState>) -> Option<RunningBackup> {
+    let problems = &mut area.as_mut()?.problems;
+    let i = problems.iter().position(|p| p.starts_with("running: "))?;
+    let line = problems.remove(i);
+    let pct = line
+        .strip_suffix("%)")
+        .filter(|l| !l.contains(", "))
+        .and_then(|l| l.rsplit_once(" ("))
+        .and_then(|(_, n)| n.parse().ok())
+        .filter(|n| *n <= 100);
+    Some(RunningBackup { pct })
+}
+
+/// Backups' info is the permanent `checking` state (a running backup is read
+/// apart, by `take_running`): never shown, so `Ok`.
 fn quiet_info(mut area: Option<AreaState>) -> Option<AreaState> {
     if let Some(a) = area.as_mut().filter(|a| a.level == Level::Info) {
         a.level = Level::Ok;
@@ -100,7 +126,8 @@ pub fn map_status(status: &NasStatus) -> Result<SynologySnapshot, String> {
     let volumes = area_state(row(StatusArea::Volumes));
     let disks = area_state(row(StatusArea::Disks));
     let containers = area_state(row(StatusArea::Containers));
-    let backups = quiet_info(area_state(row(StatusArea::Backups)));
+    let mut backups = quiet_info(area_state(row(StatusArea::Backups)));
+    let running_backup = take_running(&mut backups);
     let updates = area_state(row(StatusArea::Updates));
 
     let all_unknown = [&system, &volumes, &disks, &containers, &backups]
@@ -161,6 +188,7 @@ pub fn map_status(status: &NasStatus) -> Result<SynologySnapshot, String> {
         disks,
         containers,
         backups,
+        running_backup,
         updates,
         uptime_s,
         temperature_c,
@@ -410,6 +438,87 @@ mod tests {
         let backups = s.backups.expect("backups row");
         assert_eq!(backups.level, Level::Ok);
         assert!(backups.problems[0].starts_with("checking:"), "{backups:?}");
+    }
+
+    /// The fixture's task 3 running at 42%, its other task as `other` leaves it.
+    fn running_status(other: impl FnOnce(&mut FixtureApi)) -> SynologySnapshot {
+        let dir = tempfile::tempdir().unwrap();
+        let mut api = FixtureApi::load(&fixtures_dir("synology-status")).unwrap();
+        api.backup_statuses.get_mut(&3).unwrap().progress = Some(42);
+        let tasks = &mut api.backup_tasks.as_mut().unwrap().task_list;
+        let t = tasks.iter_mut().find(|t| t.task_id == 3).unwrap();
+        t.state = "backupable".into();
+        t.status = "backup".into();
+        other(&mut api);
+        map_status(&status_of(&status_service(api, dir.path()))).unwrap()
+    }
+
+    #[test]
+    fn running_backup_leaves_the_area() {
+        let s = running_status(|api| {
+            let tasks = &mut api.backup_tasks.as_mut().unwrap().task_list;
+            tasks.retain(|t| t.task_id == 3);
+        });
+        assert_eq!(s.running_backup, Some(RunningBackup { pct: Some(42) }));
+        assert_eq!(
+            s.backups,
+            Some(AreaState {
+                level: Level::Ok,
+                problems: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn running_backup_beside_an_error() {
+        let s = running_status(|api| {
+            api.backup_statuses.get_mut(&4).unwrap().last_bkp_result = "failed".into();
+            let tasks = &mut api.backup_tasks.as_mut().unwrap().task_list;
+            let t = tasks.iter_mut().find(|t| t.task_id == 4).unwrap();
+            t.state = "backupable".into();
+            t.status = "none".into();
+        });
+        assert_eq!(s.running_backup, Some(RunningBackup { pct: Some(42) }));
+        let backups = s.backups.unwrap();
+        assert_eq!(backups.level, Level::Error);
+        assert_eq!(backups.problems.len(), 1, "{backups:?}");
+        assert!(backups.problems[0].starts_with("failed: "), "{backups:?}");
+    }
+
+    #[test]
+    fn running_backup_percentage() {
+        for (line, pct) in [
+            ("running: Task A (4%)", Some(4)),
+            ("running: Task A (0%)", Some(0)),
+            ("running: Task A (100%)", Some(100)),
+            ("running: Task A", None),
+            ("running: Task A (4%), Task B (50%)", None),
+            ("running: Task A (4%), Task B", None),
+            ("running: Task A, Task B (4%)", None),
+            ("running: Task (weekly) (4%)", Some(4)),
+            ("running: Task 50%", None),
+            ("running: Task (x%)", None),
+            ("running: Task (999%)", None),
+            ("running: ", None),
+        ] {
+            let mut st = calm();
+            st.rows[4] = row(StatusArea::Backups, Verdict::Info, &["checking: C", line]);
+            let s = map_status(&st).unwrap();
+            assert_eq!(s.running_backup, Some(RunningBackup { pct }), "{line}");
+            assert_eq!(s.backups.unwrap().problems, ["checking: C"], "{line}");
+        }
+        assert_eq!(map_status(&calm()).unwrap().running_backup, None);
+    }
+
+    #[test]
+    fn old_cache_has_no_running_backup() {
+        let mut json = serde_json::to_value(map_status(&calm()).unwrap()).unwrap();
+        json.as_object_mut()
+            .unwrap()
+            .remove("running_backup")
+            .unwrap();
+        let s: SynologySnapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(s.running_backup, None);
     }
 
     /// A restore-only task (its destination corrupted) takes no more

@@ -1,6 +1,6 @@
 use super::*;
 use crate::pihole::PiholeSnapshot;
-use crate::synology::{AreaState, SynologySnapshot};
+use crate::synology::{AreaState, RunningBackup, SynologySnapshot};
 use crate::tasks_view::COLUMN_PX;
 use crate::test_support::{all_ok_synology, calm_pihole, calm_synology, calm_unifi, worst_health};
 use crate::text;
@@ -338,6 +338,53 @@ fn storage_scrub_is_an_info_row() {
     );
     let nas = b.nas.unwrap();
     assert_eq!((nas.mark, nas.bar_pct), (None, Some(73)));
+}
+
+#[test]
+fn running_backup_is_a_note() {
+    let mut fx = calm();
+    fx.s.data.running_backup = Some(RunningBackup { pct: Some(4) });
+    let b = fx.board();
+    assert_eq!(b.check, None);
+    assert_eq!(
+        note_items(&b),
+        vec![(Look::Info, "", "Kopia zapasowa", "w toku 4%")]
+    );
+    assert_eq!(
+        b.footer,
+        Footer::AllOk {
+            title: pl::ALL_OK,
+            checked: pl::checked(&["dyski", "kontenery", "aktualizacje", "DNS"]),
+        }
+    );
+}
+
+#[test]
+fn running_backup_beside_a_failed_one() {
+    let mut fx = calm();
+    fx.s.data.backups = area(Level::Error, &["failed: y"]);
+    fx.s.data.running_backup = Some(RunningBackup { pct: None });
+    let b = fx.board();
+    let rows: Vec<_> = items(&b).into_iter().map(|(l, n, _)| (l, n)).collect();
+    assert_eq!(
+        rows,
+        vec![(Look::Error, pl::BACKUPS), (Look::Info, pl::BACKUP)]
+    );
+    assert_eq!(item(&b, pl::BACKUP).value, "w toku");
+    assert_eq!(b.check.as_ref().unwrap().count, 2);
+}
+
+#[test]
+fn stale_nas_has_no_running_backup() {
+    let mut fx = calm();
+    fx.s.data.running_backup = Some(RunningBackup { pct: Some(4) });
+    let b = build(
+        &inputs(ok(&fx.u), failing(Some(&fx.s)), ok(&fx.p), None),
+        false,
+    );
+    let rows: Vec<_> = items(&b).into_iter().map(|(l, n, _)| (l, n)).collect();
+    assert_eq!(rows, vec![(Look::Nodata, pl::NAS)]);
+    assert!(b.notes.is_empty());
 }
 
 #[test]

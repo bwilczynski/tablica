@@ -150,6 +150,7 @@ pub fn calm_synology(now: DateTime<Tz>) -> Stamped<SynologySnapshot> {
                 level: Level::Ok,
                 problems: vec!["checking: Backup to offsite".into()],
             }),
+            running_backup: None,
             updates: Some(AreaState {
                 level: Level::Info,
                 problems: vec!["app1 v1.0.0 → v1.1.0".into(), "app2 v1.0.0 → v1.1.0".into()],
