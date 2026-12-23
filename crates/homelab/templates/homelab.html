@@ -6,8 +6,8 @@
 
   /* Left column. Mirrored by the constants in src/tasks_view.rs; keep them equal.
      Heights: 387px under the shared header (COLUMN_PX); section label 32
-     (Zaległe: 28 + 4 margin); row 32, two lines 56; more 24; note 20; mug
-     120, centred in the column when there are no sections.
+     (Zaległe: 28 + 4 margin); row 32, two lines 56; more 24; note 20; coffee
+     231 or sloth 221, centred in the column when there are no sections.
      Widths: content 406px split (450 - 2x22 padding), 756px full; checkbox
      18, gap 10, then the title; a repeating task's icon adds another gap 10
      and 18; a label adds another gap 10 and the label: 8px padding, 17px,
@@ -29,9 +29,10 @@
   .t .tm { flex-shrink: 0; font-size: 17px; color: #555; font-weight: 600; padding-left: 8px; white-space: nowrap; }
   .t .tm.od { background: #000; color: #fff; font-size: 14px; font-weight: 700; line-height: 22px; padding: 0 7px; border-radius: 5px; margin-top: 1px; }
   .more { height: 24px; line-height: 24px; flex-shrink: 0; font-size: 16px; color: #555; font-weight: 700; padding-left: 28px; white-space: nowrap; }
-  .mug { height: 120px; margin: auto 0; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
-  .mug svg { width: 80px; height: 80px; }
-  .mug .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
+  .free { margin: auto 0; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  .free.coffee { height: 231px; }
+  .free.sloth { height: 221px; }
+  .free .mt { font-size: 21px; line-height: 28px; color: #555; white-space: nowrap; }
 
   /* Right column: the calm status board. Mirrored by the constants at the
      top of src/board_view/calm.rs; keep them equal: figures 62 with their
@@ -118,8 +119,8 @@
   <div class="L{% if not right %} full{% endif %}">
     {%- if tasks.note %}<div class="stale">{{ tasks.note }}</div>{% endif %}
     {%- for sec in tasks.sections %}{{ section(sec) }}{% endfor %}
-    {%- if tasks.coffee %}
-    <div class="mug">{% include "icons/coffee.svg" %}<div class="mt">{{ tasks.coffee }}</div></div>
+    {%- if tasks.free %}
+    <div class="free {{ tasks.free.picture }}">{% include "pictures/" ~ tasks.free.picture ~ ".html" %}<div class="mt">{{ tasks.free.text }}</div></div>
     {%- endif %}
   </div>
   {%- endif %}

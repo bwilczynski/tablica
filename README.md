@@ -138,7 +138,7 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
   (with the time, when a task has one) and the next six days under "Wkrótce" ("jutro",
   "pojutrze", then the date). Completed tasks and empty sections are left out, and a
   repeating task shows a repeat icon. With nothing overdue and nothing due this week, a
-  coffee mug.
+  coffee mug in the morning and a sloth in a hammock from noon.
 - **Weather:** current conditions in the header (Open-Meteo).
 - **Status board:** the right pane, in Polish, built to read at a glance. Three figures
   from UniFi: internet latency, Wi-Fi clients and wired clients, each with its icon. A

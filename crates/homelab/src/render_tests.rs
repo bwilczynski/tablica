@@ -939,7 +939,8 @@ fn write_previews() {
         ("worst", worst_case_view()),
         ("cold", cold_start_view()),
         ("weather-only", weather_only_view()),
-        ("empty-week", empty_week_view()),
+        ("empty-week-morning", as_view(&free_week_screen(8))),
+        ("empty-week", as_view(&free_week_screen(14))),
         ("upcoming", upcoming_view()),
         ("tasks-crowded", tasks_crowded_view()),
         ("long-titles", long_titles_view()),
@@ -961,9 +962,9 @@ fn write_previews() {
 
 use crate::measure::{lines, text_width};
 use crate::tasks_view::{
-    BOX, FULL_W, GAP, HEADER_PX, LABEL_FONT, LABEL_PAD, LABEL_WEIGHT, MORE_PX, MUG_PX, NOTE_PX,
-    PILL_FONT, PILL_PAD, PILL_WEIGHT, REPEAT_W, ROW_PX, ROW2_PX, SPLIT_W, TITLE_FONT, TaskColumn,
-    title_width,
+    BOX, COFFEE_PX, FULL_W, GAP, HEADER_PX, LABEL_FONT, LABEL_PAD, LABEL_WEIGHT, MORE_PX, NOTE_PX,
+    PILL_FONT, PILL_PAD, PILL_WEIGHT, REPEAT_W, ROW_PX, ROW2_PX, SLOTH_PX, SPLIT_W, TITLE_FONT,
+    TaskColumn, title_width,
 };
 use crate::twydo::{TaskRow, TwydoSnapshot};
 use crate::view::HomelabView;
@@ -1364,46 +1365,40 @@ fn oversized_word_breaks_inside_its_box() {
 }
 
 #[test]
-fn empty_week_renders_mug_centred() {
-    let mut s = bare_twydo();
-    // Due beyond the week: does not count.
-    let today = sample_now(SampleState::Calm).date_naive();
-    s.data.upcoming = vec![crate::test_support::task_on(
-        "u",
-        "Odnowić domenę",
-        today + chrono::Days::new(12),
-    )];
-    let (view, col) = tasks_view(&s, false);
-    assert!(col.sections.is_empty(), "{col:?}");
-    assert_eq!(col.coffee, Some(crate::text::EMPTY_TODAY));
-    let html = html(&view);
-    assert!(html.contains(crate::text::EMPTY_TODAY), "{html}");
-    assert!(!html.contains("Odnowić domenę"), "{html}");
-    let px = pixels(&view);
-    // The mug sits centred in the column, blank above and below.
-    let end = 480 - 12;
-    let y = COL_Y + (end - COL_Y - MUG_PX) / 2;
-    let xs = COL_X..COL_X + SPLIT_W as u32;
-    assert!(!ink(&px, xs.clone(), COL_Y + 1..y - 1), "ink above {y}");
-    assert!(!ink(&px, xs.clone(), y + MUG_PX + 1..end - 1), "ink below");
-    // Steam near the block's top, text near its bottom.
-    assert!(ink(&px, xs.clone(), y..y + 16));
-    assert!(ink(&px, xs, y + MUG_PX - 16..y + MUG_PX));
+fn empty_week_renders_picture_centred() {
+    for (hour, height) in [(8, COFFEE_PX), (14, SLOTH_PX)] {
+        let v = free_week_screen(hour);
+        let free = v.tasks.as_ref().unwrap().free.expect("a picture");
+        let view = as_view(&v);
+        let html = html(&view);
+        assert!(html.contains(free.text), "{html}");
+        let class = format!(r#"class="free {}""#, free.picture);
+        assert!(html.contains(&class), "{html}");
+        let px = pixels(&view);
+        // The picture sits centred in the column, blank above and below.
+        let end = 480 - 12;
+        let y = COL_Y + (end - COL_Y - height) / 2;
+        let xs = COL_X..COL_X + SPLIT_W as u32;
+        assert!(!ink(&px, xs.clone(), COL_Y + 1..y - 1), "ink above {y}");
+        assert!(!ink(&px, xs.clone(), y + height + 1..end - 1), "ink below");
+        // The drawing near the block's top, text near its bottom.
+        assert!(ink(&px, xs.clone(), y..y + 16));
+        assert!(ink(&px, xs, y + height - 16..y + height));
+    }
 }
 
 #[test]
-fn coffee_text_comes_from_the_view_model() {
-    let mut v = homelab_view(&bare_twydo(), false);
-    let col = v.tasks.as_mut().unwrap();
-    assert_eq!(col.coffee, Some(crate::text::EMPTY_TODAY));
-    col.coffee = Some("Herbata też jest dobra.");
+fn free_week_text_comes_from_the_view_model() {
+    let mut v = free_week_screen(14);
+    let free = v.tasks.as_mut().unwrap().free.as_mut().unwrap();
+    free.text = "Herbata też jest dobra.";
     let html = html(&as_view(&v));
     assert!(html.contains("Herbata też jest dobra."), "{html}");
-    assert!(!html.contains(crate::text::EMPTY_TODAY), "{html}");
+    assert!(!html.contains(crate::text::FREE_AFTERNOON), "{html}");
 }
 
 #[test]
-fn no_mug_with_anything_in_the_week() {
+fn no_picture_with_anything_in_the_week() {
     let mut s = bare_twydo();
     s.data.days[1] = vec![task(
         "t",
@@ -1413,9 +1408,9 @@ fn no_mug_with_anything_in_the_week() {
         false,
     )];
     let (view, col) = tasks_view(&s, false);
-    assert_eq!(col.coffee, None);
+    assert_eq!(col.free, None);
     let html = html(&view);
-    assert!(!html.contains(r#"class="mug""#), "{html}");
+    assert!(!html.contains(r#"class="free "#), "{html}");
     // Jutro comes right under the header: nothing is kept for Dziś.
     let boxes = row_boxes(&col);
     assert_eq!(boxes[0].y, COL_Y + HEADER_PX);
@@ -1459,9 +1454,17 @@ fn wkrotce_renders() {
     }
 }
 
-/// Nothing overdue or due this week: the coffee mug.
-fn empty_week_view() -> View {
-    tasks_view(&bare_twydo(), false).0
+/// Nothing overdue or due this week, as the column looks at `hour`.
+fn free_week_screen(hour: u32) -> HomelabView {
+    use chrono::Timelike;
+    let mut v = homelab_view(&bare_twydo(), false);
+    let now = sample_now(SampleState::Calm).with_hour(hour).unwrap();
+    let twydo = Stamped {
+        fetched_at: now.with_timezone(&chrono::Utc),
+        ..bare_twydo()
+    };
+    v.tasks = Some(crate::tasks_view::build_tasks(Some(&twydo), now, false));
+    v
 }
 
 /// The mockup's calm week: Zaległe, Dziś with a time, Wkrótce with
