@@ -143,9 +143,10 @@ metrics. Without it there is no metrics listener. It must differ from `listen`.
 - **Status board:** the right pane, in Polish, built to read at a glance. Three figures
   from UniFi: internet latency, Wi-Fi clients and wired clients, each with its icon. A
   NAS row with the storage bar from a Synology NAS. Under them, "Do sprawdzenia" lists
-  only what needs attention, one line each, worst first: disks, containers, backups and
+  what needs attention, one line each, worst first: disks, containers, backups and
   updates on the NAS, DNS from Pi-hole, Twydo sync, a failing spare WAN, and offline or
-  pending UniFi devices. With nothing to check, a large ✓ "Wszystko działa"; otherwise a
+  pending UniFi devices. Grey info rows, such as a running backup, close the list. With
+  nothing to check, a large ✓ "Wszystko działa", the info rows under it; otherwise a
   grey line names the areas that are fine. Everything comes from `unifictl status` and
   `synoctl status`, with no other request to either.
 
@@ -159,9 +160,11 @@ What counts as a problem:
 
 - Levels come from the UniFi and Synology libraries; tablica adds no thresholds of its
   own. A warning is a `⚠` row, or a figure with its reason in bold; an error a black row
-  (`✗`), or a black figure. An area rated info (past outages, weak Wi-Fi clients,
-  containers behind on releases) is not listed; a figure shows its reason under the
-  number.
+  (`✗`), or a black figure. An area rated info (a data scrub, containers behind on
+  releases) is a quiet grey row, which keeps the big ✓; a figure (past outages, weak
+  Wi-Fi clients) shows its reason under the number. A running Hyper Backup is such a
+  row too, next to any problem with another backup task, with its progress when DSM
+  reports it and only one task runs. A backup task in the `checking` state is not shown.
 - Network problems show on their figure: a down internet link reads "awaria" with the
   spare it switched to, or how long it has been down. A weak link is also listed, with
   its availability. Storage problems and a hot NAS show on the NAS row.

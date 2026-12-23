@@ -302,6 +302,14 @@ fn info_screen() -> HomelabView {
     board_screen(&calm_unifi(now), &synology, &calm_pihole(now), false, None)
 }
 
+/// Everything fine and a backup running: one note under the ✓.
+fn backup_screen() -> HomelabView {
+    let now = sample_now(SampleState::Calm);
+    let mut synology = all_ok_synology(now);
+    synology.data.running_backup = Some(crate::synology::RunningBackup { pct: Some(42) });
+    board_screen(&calm_unifi(now), &synology, &calm_pihole(now), false, None)
+}
+
 /// Each note's band, the notes sitting at the column's foot above their
 /// "+N więcej"; and that row's band.
 fn note_bands(b: &Board) -> (Vec<Range<u32>>, Option<Range<u32>>) {
@@ -948,6 +956,7 @@ fn write_previews() {
         ("dns-down", as_view(&dns_down_screen())),
         ("long-text", as_view(&long_text_screen())),
         ("info", as_view(&info_screen())),
+        ("backup", as_view(&backup_screen())),
     ];
     for (name, view) in jobs {
         let png = r.render("homelab", &view, BitDepth::Two).unwrap();

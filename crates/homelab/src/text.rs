@@ -180,6 +180,8 @@ pub(crate) mod pl {
     pub const DISKS: &str = "Dyski";
     pub const CONTAINERS: &str = "Kontenery";
     pub const BACKUPS: &str = "Kopie zapasowe";
+    /// The row of a backup in progress.
+    pub const BACKUP: &str = "Kopia zapasowa";
     pub const UPDATES: &str = "Aktualizacje";
     pub const DNS: &str = "DNS";
     pub const TWYDO_SYNC: &str = "Synchr. Twydo";
@@ -317,6 +319,11 @@ pub(crate) mod pl {
     /// "1 zadanie", "2 zadania"
     pub fn tasks(n: usize) -> String {
         counted(n, "zadanie", "zadania", "zadań")
+    }
+
+    /// "w toku 4%", or "w toku" without a percentage.
+    pub fn in_progress(pct: Option<u8>) -> String {
+        pct.map_or_else(|| "w toku".to_string(), |p| format!("w toku {p}%"))
     }
 
     /// "2 do aktualizacji"
@@ -578,6 +585,9 @@ mod pl_tests {
         assert_eq!(pl::tasks(1), "1 zadanie");
         assert_eq!(pl::tasks(2), "2 zadania");
         assert_eq!(pl::tasks(5), "5 zadań");
+        assert_eq!(pl::in_progress(Some(4)), "w toku 4%");
+        assert_eq!(pl::in_progress(Some(0)), "w toku 0%");
+        assert_eq!(pl::in_progress(None), "w toku");
         assert_eq!(pl::behind(2), "2 do aktualizacji");
         let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
         let at = |d, h, m| Warsaw.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();

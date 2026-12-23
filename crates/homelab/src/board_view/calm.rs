@@ -462,6 +462,10 @@ fn nas(
     }
     let mut storage: Option<Row> = None;
     for r in nas_rows(s) {
+        let running = s.running_backup.filter(|_| r.label == pl::BACKUPS);
+        if let Some(b) = running {
+            info.push(Item::info(pl::BACKUP, pl::in_progress(b.pct)));
+        }
         if r.look == Look::Info {
             // Storage too: its problems stay on the NAS row, but a scrub or a
             // repair would show nowhere.
@@ -471,6 +475,8 @@ fn nas(
             storage = Some(r);
         } else if r.look == Look::Info {
             // Listed above, so not among the fine areas.
+        } else if r.look == Look::Ok && running.is_some() {
+            // So is a running backup.
         } else if r.look == Look::Ok {
             ok_areas.extend(ok_name(&r.label));
         } else {
