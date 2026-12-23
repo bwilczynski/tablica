@@ -41,3 +41,13 @@ licensed under the SIL Open Font License 1.1. The full license is in
 `assets/fonts/NotoEmoji.ttf` is the monochrome Noto Emoji typeface by Google
 LLC, licensed under the SIL Open Font License 1.1. The full license is in
 `assets/fonts/NotoEmoji-OFL.txt`.
+
+## Dashboard pictures
+
+The homelab dashboard's free-week pictures in `crates/homelab/templates/pictures/` are adapted
+from public-domain work, scaled and reduced to four greys:
+
+- `sloth.html`: [Chill sloth vibes](https://commons.wikimedia.org/wiki/File:Chill-sloth-vibes.png)
+  by Rüdiger Schäfer, CC0 1.0.
+- `coffee.html`: [Yellow Mug](https://openclipart.org/detail/215958/yellow-mug) from Openclipart,
+  CC0 1.0, recoloured and with steam added.

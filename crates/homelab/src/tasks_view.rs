@@ -3,13 +3,14 @@
 //! Like Twydo's Next 7 Days view: open tasks only, in up to three sections
 //! that follow each other: Zaległe, Dziś (with times) and Wkrótce, the rest of
 //! the week (with relative days). Empty sections are left out; with none at
-//! all the column shows the coffee mug. During an outage through midnight the
+//! all the column shows a picture: a coffee mug in the morning, a sloth in a
+//! hammock from noon. During an outage through midnight the
 //! same sections are rebuilt from the snapshot's due days against today, without
 //! Zaległe. Titles take one or two lines, decided by measuring them.
 
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::Serialize;
 use tablica_core::cache::Stamped;
@@ -28,10 +29,33 @@ pub struct TaskColumn {
     pub note: Option<String>,
     /// Top to bottom; only sections with something to show.
     pub sections: Vec<Section>,
-    /// The line under the coffee mug, set when there is no section at all:
+    /// The picture and its line, set when there is no section at all:
     /// nothing overdue and nothing due in the next seven days. Never during
     /// an outage through midnight, whose list cannot tell.
-    pub coffee: Option<&'static str>,
+    pub free: Option<FreeWeek>,
+}
+
+/// What a free week shows instead of tasks.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+pub struct FreeWeek {
+    /// The drawing, `templates/pictures/<picture>.html`, and its CSS class.
+    pub picture: &'static str,
+    pub text: &'static str,
+}
+
+/// Coffee before noon, the sloth in a hammock from then on.
+fn free_week(now: DateTime<Tz>) -> FreeWeek {
+    if now.hour() < 12 {
+        FreeWeek {
+            picture: "coffee",
+            text: text::FREE_MORNING,
+        }
+    } else {
+        FreeWeek {
+            picture: "sloth",
+            text: text::FREE_AFTERNOON,
+        }
+    }
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -74,7 +98,9 @@ pub(crate) const ROW2_PX: u32 = 56;
 pub(crate) const MORE_PX: u32 = 24;
 pub(crate) const NOTE_PX: u32 = 20;
 #[cfg(test)]
-pub(crate) const MUG_PX: u32 = 120;
+pub(crate) const COFFEE_PX: u32 = 231;
+#[cfg(test)]
+pub(crate) const SLOTH_PX: u32 = 221;
 pub(crate) const TITLE_FONT: f32 = 21.0;
 pub(crate) const LABEL_FONT: f32 = 17.0;
 pub(crate) const LABEL_WEIGHT: f32 = 600.0;
@@ -254,7 +280,11 @@ fn section_px(s: &Section) -> u32 {
 pub(crate) fn column_px(col: &TaskColumn) -> u32 {
     col.sections.iter().map(section_px).sum::<u32>()
         + if col.note.is_some() { NOTE_PX } else { 0 }
-        + if col.coffee.is_some() { MUG_PX } else { 0 }
+        + match col.free.map(|f| f.picture) {
+            Some("coffee") => COFFEE_PX,
+            Some(_) => SLOTH_PX,
+            None => 0,
+        }
 }
 
 /// A section being fitted, with how many of its rows are hidden.
@@ -324,7 +354,7 @@ fn build_with_budget(
     let mut col = TaskColumn {
         note: None,
         sections: Vec::new(),
-        coffee: None,
+        free: None,
     };
     let Some(stamped) = snapshot else {
         col.note = Some(text::TASKS_NO_DATA.to_string());
@@ -347,9 +377,9 @@ fn build_with_budget(
     };
     fits.retain(|f| !f.sec.rows.is_empty());
     // An outage list leaves out overdue tasks and those whose day has passed,
-    // so an empty one does not mean a free week: no mug then, only the note.
+    // so an empty one does not mean a free week: no picture then, only the note.
     if fits.is_empty() {
-        col.coffee = (!earlier_day).then_some(text::EMPTY_TODAY);
+        col.free = (!earlier_day).then(|| free_week(now));
         return col;
     }
     let note = if col.note.is_some() { NOTE_PX } else { 0 };
@@ -598,7 +628,7 @@ mod tests {
         assert_eq!(col.sections[0].count.as_deref(), Some("1"));
         assert!(col.sections[1..].iter().all(|s| s.count.is_none()));
         assert_eq!(col.note, None);
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
         // Dziś: the time where a task has one, else nothing.
         let dzis: Vec<_> = sec(&col, "Dziś")
             .rows
@@ -632,11 +662,11 @@ mod tests {
         });
         let col = split(&s, now);
         assert_eq!(titles(&col), ["Wkrótce"]);
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
         let s = snap(now, |s| s.days = Default::default());
         let col = split(&s, now);
         assert_eq!(titles(&col), ["Zaległe"]);
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
     }
 
     #[test]
@@ -830,27 +860,34 @@ mod tests {
     }
 
     #[test]
-    fn coffee_when_the_week_is_empty() {
-        let now = monday();
-        let mut s = empty(now);
-        // Due beyond the week: does not count.
-        s.data.upcoming = vec![task_on("u", "Urodziny", d(2026, 12, 7))];
-        let col = split(&s, now);
-        assert!(col.sections.is_empty());
-        assert_eq!(col.coffee, Some(text::EMPTY_TODAY));
-        assert_eq!(text::EMPTY_TODAY, "Możesz iść na kawę.");
-        assert_fits(&col, COLUMN_PX);
+    fn coffee_then_sloth_when_the_week_is_empty() {
+        for (h, m, picture, line) in [
+            (0, 0, "coffee", "Możesz iść na kawę."),
+            (11, 59, "coffee", "Możesz iść na kawę."),
+            (12, 0, "sloth", "Nic nie musisz."),
+            (23, 59, "sloth", "Nic nie musisz."),
+        ] {
+            let now = at(2026, 11, 30, h, m);
+            let mut s = empty(now);
+            // Due beyond the week: does not count.
+            s.data.upcoming = vec![task_on("u", "Urodziny", d(2026, 12, 7))];
+            let col = split(&s, now);
+            assert!(col.sections.is_empty());
+            let free = col.free.expect("a picture");
+            assert_eq!((free.picture, free.text), (picture, line), "{h}:{m}");
+            assert_fits(&col, COLUMN_PX);
+        }
     }
 
     #[test]
-    fn no_coffee_with_anything_in_the_week() {
+    fn no_picture_with_anything_in_the_week() {
         let now = monday();
         let mut s = empty(now);
         s.data.upcoming = vec![task_on("u", "Przegląd", d(2026, 12, 6))];
-        assert_eq!(split(&s, now).coffee, None);
+        assert_eq!(split(&s, now).free, None);
         let mut s = empty(now);
         s.data.overdue = rows(1, "o");
-        assert_eq!(split(&s, now).coffee, None);
+        assert_eq!(split(&s, now).free, None);
     }
 
     #[test]
@@ -943,7 +980,7 @@ mod tests {
             labelled(&col, "Wkrótce"),
             [("Miesięczny bilans", Some("jutro"))]
         );
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
     }
 
     #[test]
@@ -1003,7 +1040,7 @@ mod tests {
         assert!(!s.data.overdue.is_empty());
         let col = split(&s, at(2026, 12, 1, 7, 0));
         assert!(col.sections.is_empty(), "{:?}", titles(&col));
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
         assert_eq!(col.note.as_deref(), Some("Zadania: stan na 29.11 23:40"));
     }
 
@@ -1012,7 +1049,7 @@ mod tests {
         let col = build_tasks(None, sunday(), false);
         assert_eq!(col.note.as_deref(), Some("Zadania: brak danych"));
         assert!(col.sections.is_empty());
-        assert_eq!(col.coffee, None);
+        assert_eq!(col.free, None);
     }
 
     #[test]

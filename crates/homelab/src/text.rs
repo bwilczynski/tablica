@@ -10,8 +10,10 @@ pub const HOMELAB_PLACEHOLDER: &str = "Homelab: wkrótce";
 pub const OVERDUE_HEADER: &str = "Zaległe";
 pub const TODAY_HEADER: &str = "Dziś";
 pub const UPCOMING_HEADER: &str = "Wkrótce";
-/// Shown under the mug, when nothing is overdue or due this week.
-pub const EMPTY_TODAY: &str = "Możesz iść na kawę.";
+/// Shown under the mug in the morning, when nothing is overdue or due this week.
+pub const FREE_MORNING: &str = "Możesz iść na kawę.";
+/// Shown under the sloth from noon, when nothing is overdue or due this week.
+pub const FREE_AFTERNOON: &str = "Nic nie musisz.";
 pub const TASKS_NO_DATA: &str = "Zadania: brak danych";
 pub const DUE_TODAY: &str = "dziś";
 pub const DUE_YESTERDAY: &str = "wczoraj";
