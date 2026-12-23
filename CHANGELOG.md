@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4](https://github.com/bwilczynski/tablica/compare/v0.4.3...v0.4.4) (2026-12-23)
+
+
+### Added
+
+* **homelab:** show a running backup ([fec2bfc](https://github.com/bwilczynski/tablica/commit/fec2bfc8c5444d4eb9dda622d3ac9d76cadab1f7))
+
 ## [0.4.3](https://github.com/bwilczynski/tablica/compare/v0.4.2...v0.4.3) (2026-12-23)
 
 
