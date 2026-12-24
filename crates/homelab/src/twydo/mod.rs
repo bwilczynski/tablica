@@ -110,7 +110,7 @@ pub(crate) struct SyncSummary {
     pub headline: Option<String>,
 }
 
-/// How a row is drawn. Protocol 6 has no task kinds: a task with subtasks is a
+/// How a row is drawn. Since protocol 6 there are no task kinds: a task with subtasks is a
 /// `Project`. `Checklist` is kept so snapshots cached by older versions still load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskKind {
