@@ -18,14 +18,14 @@ use super::{TwydoError, TwydoSnapshot, ViewsGetResult, assemble};
 const VIEW: &str = "next_days";
 const DAYS: u32 = 7;
 
-/// The Twydo protocol generation this client speaks (Twydo 0.9). The gateway closes a
+/// The Twydo protocol generation this client speaks (Twydo 0.10). The gateway closes a
 /// socket opened for another generation with code 4006 before forwarding anything.
-const GENERATION: u32 = 7;
+const GENERATION: u32 = 8;
 /// Close code of a gateway whose generation differs from the requested one.
 const RELOAD: u16 = 4006;
 
-const MISMATCH: &str = "twydo protocol mismatch: tablica speaks protocol 7 (Twydo 0.9)";
-const TOO_OLD: &str = "twydo too old: needs protocol 7 (Twydo 0.9)";
+const MISMATCH: &str = "twydo protocol mismatch: tablica speaks protocol 8 (Twydo 0.10)";
+const TOO_OLD: &str = "twydo too old: needs protocol 8 (Twydo 0.10)";
 
 /// `http(s)://host[:port][/base]` to `ws(s)://host[:port][/base]/ws?generation=N`.
 fn ws_url(url: &str) -> Result<String, TwydoError> {
@@ -236,7 +236,7 @@ pub mod fake_gateway {
     pub struct Recorded {
         /// Handshake headers of each connection, names lowercased.
         pub headers: Vec<HashMap<String, String>>,
-        /// Handshake query string of each connection (`generation=7`).
+        /// Handshake query string of each connection (`generation=8`).
         pub queries: Vec<String>,
         /// Every request frame received, across connections.
         pub requests: Vec<Value>,
@@ -378,7 +378,7 @@ mod tests {
 
         let rec = rec.lock().unwrap();
         assert_eq!(rec.headers[0]["authorization"], "Bearer sekret");
-        assert_eq!(rec.queries, ["generation=7"]);
+        assert_eq!(rec.queries, ["generation=8"]);
         let views: Vec<_> = rec
             .requests
             .iter()
@@ -420,7 +420,7 @@ mod tests {
         );
     }
 
-    /// Protocol 7 rows carry no `kind`; a task with subtasks is drawn like a project.
+    /// Protocol 8 rows carry no `kind`; a task with subtasks is drawn like a project.
     #[tokio::test]
     async fn task_with_subtasks_is_a_project() {
         let rows = json!([
@@ -466,7 +466,7 @@ mod tests {
         let (url, _) = fake::start(Script(vec![Conn::Reload])).await;
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
         assert_eq!(err, TwydoError::Protocol(MISMATCH));
-        assert!(err.to_string().contains("protocol 7"), "{err}");
+        assert!(err.to_string().contains("protocol 8"), "{err}");
     }
 
     #[tokio::test]
@@ -480,7 +480,7 @@ mod tests {
         let err = fetch_snapshot(&url, "k", LONG).await.unwrap_err();
         assert_eq!(err, TwydoError::Protocol(TOO_OLD));
         let text = err.to_string();
-        assert!(text.contains("protocol 7"), "{text}");
+        assert!(text.contains("protocol 8"), "{text}");
         assert!(!text.contains("invalid views.get"), "{text}");
     }
 
@@ -534,10 +534,10 @@ mod tests {
 
     #[test]
     fn ws_url_maps_schemes() {
-        assert_eq!(ws_url("http://h:1/").unwrap(), "ws://h:1/ws?generation=7");
+        assert_eq!(ws_url("http://h:1/").unwrap(), "ws://h:1/ws?generation=8");
         assert_eq!(
             ws_url("https://h/base").unwrap(),
-            "wss://h/base/ws?generation=7"
+            "wss://h/base/ws?generation=8"
         );
         assert!(ws_url("ftp://h").is_err());
     }
