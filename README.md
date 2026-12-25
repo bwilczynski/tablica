@@ -195,7 +195,7 @@ variable with `github_token_env` (a literal `github_token` in the config is refu
 Those release lookups are cached in a small on-disk cache in `data_dir/homelab/synoctl`.
 
 <a id="twydo-pairing"></a>
-**Twydo version.** This version needs Twydo 0.9 (protocol 7), in both the daemon and the
+**Twydo version.** This version needs Twydo 0.10 (protocol 8), in both the daemon and the
 gateway: the tasks are Twydo's Next 7 Days view. Upgrade Twydo and tablica together: a
 Twydo of another protocol generation stops tasks from loading (they go stale, and a
 "twydo protocol mismatch" or "twydo too old" error shows in the logs and diagnostics). A
